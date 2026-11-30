@@ -2232,7 +2232,7 @@ main.container {
 .modal-header h2 { font-size: 1.1rem; margin: 0; font-weight: 700; display: flex; align-items: center; gap: 10px; }
 .modal-close { background: rgba(255, 255, 255, 0.1); border: none; color: white; font-size: 1.2rem; width: 32px; height: 32px; border-radius: 50%; cursor: pointer; display: flex; align-items: center; justify-content: center; }
 
-.modal-body { flex-grow: 1; overflow-y: auto; overflow-x: hidden; padding: 1.5rem; background-color: #ffffff; -webkit-overflow-scrolling: touch; }
+.modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 1.5rem; background-color: #ffffff; -webkit-overflow-scrolling: touch; }
 
 .modal-footer {
   flex-shrink: 0; z-index: 20; padding: 1rem 1.5rem;
@@ -2248,10 +2248,23 @@ main.container {
 
 /* ==================== 📱 MOBILE RESPONSIVE FIX (768px) ==================== */
 @media (max-width: 768px) {
-  .modal { padding: 12px; }
-  .modal-content { height: auto; max-height: 96vh; border-radius: 20px; max-width: 100% !important; }
+  .modal {
+    padding: 8px;
+    padding-top: max(8px, env(safe-area-inset-top));
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  .modal-content {
+    height: auto;
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    border-radius: 20px;
+    max-width: 100% !important;
+  }
   #admin-login-modal .modal-content { margin: auto; }
-  .modal-body { padding: 1.2rem 1rem; }
+  .modal-body {
+    min-height: 0;
+    padding: 1.1rem 1rem 1.25rem;
+  }
 
   /* 🔒 LOCK: ปรับจูน Footer ให้ปุ่มไม่อนุมัติฟิตพอดี (รูป 51) */
   .modal-footer {
@@ -2273,6 +2286,30 @@ main.container {
     display: block !important; white-space: nowrap !important;
     text-align: center !important; font-weight: 700;
     letter-spacing: -0.4px !important; line-height: 1.1 !important;
+  }
+
+  /* 🍓 BERRY FIX: ปุ่มท้าย Modal จองรถ & ยกเลิกการจอง บนมือถือ (2 ปุ่มใหญ่ กดง่าย >= 44px) */
+  #booking-modal .modal-footer,
+  #cancel-modal .modal-footer {
+    display: grid !important;
+    grid-template-columns: 1fr 1.35fr !important;
+    gap: 10px !important;
+    padding: 12px 14px max(12px, env(safe-area-inset-bottom)) !important;
+    background: #f8fafc !important;
+    border-top: 1px solid #e2e8f0 !important;
+  }
+
+  #booking-modal .modal-footer .btn,
+  #cancel-modal .modal-footer .btn {
+    min-height: 46px !important;
+    padding: 10px 14px !important;
+    font-size: 0.95rem !important;
+    font-weight: 700 !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 6px !important;
+    border-radius: 12px !important;
   }
  }
 

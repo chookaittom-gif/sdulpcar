@@ -975,6 +975,11 @@ function createBookingAndBroadcast(payload) {
     return { ok: false, error: 'กรุณาระบุประเภทงานอื่นๆ' };
   }
 
+  const rawCarType = String(payload.carType || '').trim();
+  if (!rawCarType || rawCarType === 'ไม่ระบุ') {
+    return { ok: false, error: 'กรุณาเลือกประเภทรถที่ต้องการจองอย่างน้อย 1 ประเภทค่ะ' };
+  }
+
   const dateValidation = validateDateRange(
     payload.startDate,
     payload.endDate || payload.startDate,

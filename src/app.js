@@ -2114,6 +2114,22 @@ async function submitBooking(event) {
 
     const payload = prepareBookingPayload(form);
 
+    // บังคับเลือกประเภทรถ: ถ้ายังไม่เลือก ให้เลื่อนไปที่กล่องเลือกประเภทรถและไฮไลต์กรอบแจ้งเตือน
+    const selectedTypes = getSelectedCarTypes();
+    if (selectedTypes.length === 0 || !payload.carType || payload.carType === 'ไม่ระบุ') {
+      const vehicleSelectionDiv = document.getElementById('vehicle-selection');
+      if (vehicleSelectionDiv) {
+        vehicleSelectionDiv.style.border = '2px solid #dc2626';
+        vehicleSelectionDiv.style.background = '#fef2f2';
+        vehicleSelectionDiv.classList.add('shake');
+        setTimeout(() => vehicleSelectionDiv.classList.remove('shake'), 500);
+        if (typeof vehicleSelectionDiv.scrollIntoView === 'function') {
+          vehicleSelectionDiv.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }
+      throw new Error('กรุณาเลือก "ประเภทรถ" ที่ต้องการจองอย่างน้อย 1 ประเภทค่ะ');
+    }
+
     // Keep: Multi-type selection logic
     let selectedVehicles = [];
     try {
@@ -2143,9 +2159,13 @@ async function submitBooking(event) {
     closeBookingForm();
 
     // Keep: Refresh views
-    if (typeof loadBookingsView === 'function') loadBookingsView();
-    if (typeof renderCalendar === 'function' && window.calendarState) {
-      renderCalendar(window.calendarState.currentYear, window.calendarState.currentMonth);
+    if (typeof refreshBookingUiAfterMutation === 'function') {
+      await refreshBookingUiAfterMutation({ forceSync: true });
+    } else {
+      if (typeof loadBookingsView === 'function') loadBookingsView();
+      if (typeof renderCalendar === 'function' && window.calendarState) {
+        renderCalendar(window.calendarState.currentYear, window.calendarState.currentMonth);
+      }
     }
   } catch (err) {
     console.error("❌ [Submit Error]:", err);
@@ -5174,8 +5194,11 @@ function clampVehicleCountNow(reason, opts) {
 
   if (hint) {
     if (selected.length === 0) {
-       hint.innerHTML = `<span style="color:#64748b;">⏳ กรุณาเลือกประเภทรถเพื่อตรวจสอบรถว่าง...</span>`;
-       if(submitBtn) submitBtn.disabled = true;
+       hint.innerHTML = `<span style="color:#64748b;">⏳ กรุณาเลือกประเภทรถด้านล่าง เพื่อตรวจสอบรถว่าง...</span>`;
+       el.style.borderColor = "";
+       el.style.backgroundColor = "";
+       el.dataset.invalid = "false";
+       if (submitBtn) submitBtn.disabled = false;
     } else if (currentVal > maxRealAvail) {
        // ERROR STATE
        hint.innerHTML = `
@@ -5305,6 +5328,7 @@ async function loadAvailableVehicles(force) {
 window.handleTypeSelection = function(el) {
   const checkboxes = document.querySelectorAll('input[name="carTypeSelect"]');
   const carTypeHidden = document.getElementById('carType') || document.querySelector('[name="carType"]');
+  const vehicleSelectionDiv = document.getElementById('vehicle-selection');
 
   let selected = [];
 
@@ -5323,6 +5347,11 @@ window.handleTypeSelection = function(el) {
       card.style.transform = "translateY(0)";
     }
   });
+
+  if (vehicleSelectionDiv && selected.length > 0) {
+    vehicleSelectionDiv.style.border = '';
+    vehicleSelectionDiv.style.background = '#f9fafb';
+  }
 
   // อัปเดตค่าลง Hidden Input เพื่อส่งบันทึกลง Sheet
   if (carTypeHidden) carTypeHidden.value = selected.join(',');
@@ -10058,7 +10087,17 @@ window.submitBooking = async function(event) {
     console.log("📦 [Client] Payload Prepared:", payload);
 
     if (!payload.carType || payload.carType === '' || payload.carType === 'ไม่ระบุ') {
-        showToast('😿 กรุณาเลือก "ประเภทรถ" ก่อนนะคะ', 'error');
+        const vehicleSelectionDiv = document.getElementById('vehicle-selection');
+        if (vehicleSelectionDiv) {
+            vehicleSelectionDiv.style.border = '2px solid #dc2626';
+            vehicleSelectionDiv.style.background = '#fef2f2';
+            vehicleSelectionDiv.classList.add('shake');
+            setTimeout(() => vehicleSelectionDiv.classList.remove('shake'), 500);
+            if (typeof vehicleSelectionDiv.scrollIntoView === 'function') {
+                vehicleSelectionDiv.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        }
+        showToast('😿 กรุณาเลือก "ประเภทรถ" ที่ต้องการจองอย่างน้อย 1 ประเภทค่ะ', 'error');
         return;
     }
 
