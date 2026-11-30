@@ -7423,11 +7423,35 @@ window.openAssignmentModal = async function (bookingId) {
 
     const listEl = document.getElementById('assignment-vehicle-list');
     if (listEl) {
-      listEl.innerHTML = '<div class="text-center py-5"><div class="spinner"></div><p class="mt-2 text-muted" style="font-size: 0.9rem;">กำลังตรวจสอบคิวรถและพนักงานขับรถ...</p></div>';
+      const skelCard = `
+        <div class="assignment-vehicle-card" style="margin-bottom:12px; border-radius:12px; border:1px solid #e2e8f0; background:#ffffff; pointer-events:none;">
+          <div style="padding:12px; display:flex; align-items:center; gap:12px;">
+            <span class="bx-skeleton-shimmer" style="width:22px; height:22px; border-radius:6px; flex-shrink:0;"></span>
+            <span class="bx-skeleton-shimmer" style="width:36px; height:36px; border-radius:10px; flex-shrink:0;"></span>
+            <div style="flex:1; display:flex; flex-direction:column; gap:8px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <span class="bx-skeleton-shimmer" style="width:45%; height:16px;"></span>
+                <span class="bx-skeleton-shimmer" style="width:54px; height:20px; border-radius:6px;"></span>
+              </div>
+              <span class="bx-skeleton-shimmer" style="width:65%; height:13px;"></span>
+            </div>
+          </div>
+          <div style="padding:0 12px 12px 46px;">
+            <span class="bx-skeleton-shimmer" style="width:100%; height:38px; border-radius:8px;"></span>
+          </div>
+        </div>`;
+      listEl.innerHTML = `
+        <div style="display:flex; align-items:center; justify-content:center; gap:8px; padding:8px 12px; margin-bottom:12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; color:#64748b; font-size:0.88rem; font-weight:600;">
+          <span class="spinner" style="width:16px; height:16px; border-width:2px; margin:0; flex-shrink:0;"></span>
+          <span>กำลังตรวจสอบคิวรถและพนักงานขับรถ...</span>
+        </div>
+        ${skelCard}${skelCard}${skelCard}
+      `;
     }
 
     const modal = document.getElementById('assignment-modal');
     const footer = modal ? modal.querySelector('.modal-footer') : null;
+    const saveBtn = document.getElementById('assignment-save-btn');
 
     if (footer) {
       footer.removeAttribute('style');
@@ -7437,6 +7461,13 @@ window.openAssignmentModal = async function (bookingId) {
       if (typeof installAssignmentFooterResponsiveOnce === 'function') {
         installAssignmentFooterResponsiveOnce();
       }
+    }
+
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.style.opacity = '0.6';
+      saveBtn.style.cursor = 'not-allowed';
+      saveBtn.setAttribute('aria-busy', 'true');
     }
 
     const earlyCloseBtnFinal = document.getElementById('assignment-close-job-btn');
@@ -7451,7 +7482,13 @@ window.openAssignmentModal = async function (bookingId) {
     } else {
       const summaryEl = document.getElementById('assignment-booking-summary');
       if (summaryEl) {
-        summaryEl.innerHTML = '<div class="text-center py-4"><div class="spinner"></div><p class="mt-2 text-muted" style="font-size: 0.9rem;">กำลังโหลดข้อมูลการจอง...</p></div>';
+        summaryEl.innerHTML = `
+          <div style="display:flex; flex-direction:column; gap:12px; padding:8px 0;">
+            <span class="bx-skeleton-shimmer" style="width:65%; height:22px;"></span>
+            <span class="bx-skeleton-shimmer" style="width:100%; height:64px; border-radius:8px;"></span>
+            <span class="bx-skeleton-shimmer" style="width:100%; height:84px; border-radius:8px;"></span>
+            <span class="bx-skeleton-shimmer" style="width:80%; height:18px;"></span>
+          </div>`;
       }
       if (typeof openModalA11y === 'function') openModalA11y('assignment-modal');
     }
@@ -7578,6 +7615,13 @@ window.openAssignmentModal = async function (bookingId) {
 
   } finally {
     window.__assignmentModalBusy = false;
+    const saveBtnFinal = document.getElementById('assignment-save-btn');
+    if (saveBtnFinal) {
+      saveBtnFinal.disabled = false;
+      saveBtnFinal.style.opacity = '';
+      saveBtnFinal.style.cursor = '';
+      saveBtnFinal.removeAttribute('aria-busy');
+    }
   }
 };
  
