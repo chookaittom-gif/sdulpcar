@@ -1019,21 +1019,38 @@ function createBookingAndBroadcast(payload) {
     let workName = String(payload.workName || payload.projectName || "").trim();
 
     const requestedCount = parseInt(payload.vehicleCount, 10) || 1;
+    const requestedTypesRaw = String(payload.carType || '')
+      .split(',')
+      .map(t => String(t || '').trim().toLowerCase())
+      .filter(Boolean);
+    const wantsVan = requestedTypesRaw.some(t => t === 'van' || t.indexOf('ตู้') !== -1);
+    const wantsTruck = requestedTypesRaw.some(t => t === 'truck' || t.indexOf('บรรทุก') !== -1);
+
     const availabilityCheck = getAvailableVehicles({
       startDate: dateValidation.startISO,
       endDate: dateValidation.endISO,
       startTime: dateValidation.startTime,
       endTime: dateValidation.endTime,
-      carTypes: (payload.carType || '').split(',')
+      carTypes: requestedTypesRaw
     });
 
     if (availabilityCheck.ok) {
-      const availableCount = availabilityCheck.vehicles.filter(v => v.available).length;
+      const matchingVehicles = (wantsVan || wantsTruck)
+        ? availabilityCheck.vehicles.filter(v => {
+            const vt = String(v.type || '').toLowerCase();
+            const isVan = vt === 'van' || vt.indexOf('ตู้') !== -1;
+            const isTruck = vt === 'truck' || vt.indexOf('บรรทุก') !== -1;
+            return (wantsVan && isVan) || (wantsTruck && isTruck);
+          })
+        : availabilityCheck.vehicles;
+      const availableCount = matchingVehicles.filter(v => v.available).length;
       const maxAllowed = Math.min(5, availableCount);
       if (requestedCount > maxAllowed) {
+        try { cache.remove(signature); } catch (_) {}
         return {
           ok: false,
-          error: `ขออภัยค่ะ รถว่างไม่พอ (ขณะนี้เหลือว่าง ${maxAllowed} คัน แต่พี่ขอมา ${requestedCount} คัน) รบกวนปรับจำนวนหรือช่วงเวลาใหม่นะคะ`
+          code: 'VEHICLE_CONFLICT',
+          error: `ขออภัยค่ะ รถประเภทที่เลือกว่างไม่พอ (ขณะนี้เหลือว่าง ${maxAllowed} คัน แต่พี่ขอมา ${requestedCount} คัน) รบกวนปรับจำนวนหรือช่วงเวลาใหม่นะคะ`
         };
       }
     }
@@ -6738,7 +6755,7 @@ function getAvailableVehicles(payload) {
     const lastRow = sh.getLastRow();
     const neededDataCols = [
       idx.bookingId, idx.status, idx.startDate, idx.startTime, idx.endDate, idx.endTime,
-      idx.vehicle, idx.driver, idx.project, idx.purpose, idx.workType
+      idx.vehicle, idx.driver, idx.project, idx.purpose, idx.workType, idx.carType
     ].filter(function(v) { return typeof v === 'number' && v >= 0; });
     const dataReadCols = neededDataCols.length ? (Math.max.apply(null, neededDataCols) + 1) : headers.length;
     const values = lastRow > 1
@@ -6746,8 +6763,35 @@ function getAvailableVehicles(payload) {
       : [];
 
     const busyPlatesMap = {};
+    const busySlotsMap = {};
     const busyDriversMap = {};
     const actualEndsMap = getActualEndsMap();
+    let pendingOverlapCount = 0;
+    const pendingOverlapByType = { van: 0, truck: 0, other: 0 };
+
+    function formatShortIsoDay_(iso) {
+      const parts = String(iso || '').split('-');
+      if (parts.length !== 3) return String(iso || '');
+      return Number(parts[2]) + '/' + Number(parts[1]);
+    }
+
+    function formatBusyRange_(sIso, sTime, eIso, eTime) {
+      const st = String(sTime || '').trim() || '00:00';
+      const et = String(eTime || '').trim() || '23:59';
+      if (!sIso || !eIso || sIso === eIso) {
+        return st + '–' + et;
+      }
+      return formatShortIsoDay_(sIso) + ' ' + st + ' – ' + formatShortIsoDay_(eIso) + ' ' + et;
+    }
+
+    function pushBusySlot_(plateKey, slot) {
+      if (!plateKey) return;
+      if (!busySlotsMap[plateKey]) busySlotsMap[plateKey] = [];
+      const exists = busySlotsMap[plateKey].some(function(item) {
+        return item.rangeText === slot.rangeText && item.job === slot.job;
+      });
+      if (!exists) busySlotsMap[plateKey].push(slot);
+    }
 
     for (const row of values) {
       const rowId = clean(row[idx.bookingId]);
@@ -6767,8 +6811,9 @@ function getAvailableVehicles(payload) {
         if (!bookingDateValidation.ok) continue;
 
         const rStartISO = bookingDateValidation.startISO;
+        const rEndISO = bookingDateValidation.endISO;
         const bStart = parseDateTime_(rStartISO, bookingDateValidation.startTime);
-        let bEnd = parseDateTime_(bookingDateValidation.endISO, bookingDateValidation.endTime);
+        let bEnd = parseDateTime_(rEndISO, bookingDateValidation.endTime);
 
         const aEndObj = actualEndsMap[rowId];
         if (isSoftClosedStatus && aEndObj && aEndObj.actualEndAtObj && !isNaN(aEndObj.actualEndAtObj.getTime())) {
@@ -6781,13 +6826,38 @@ function getAvailableVehicles(payload) {
 
         if (bStart && bEnd && isOverlapping_(reqStart, reqEnd, bStart, bEnd)) {
           const job = clean(row[idx.project] || row[idx.purpose] || 'ติดงาน');
+          const rangeText = formatBusyRange_(
+            rStartISO,
+            bookingDateValidation.startTime,
+            rEndISO,
+            bookingDateValidation.endTime
+          );
 
           const pCell = clean(row[idx.vehicle]);
           if (pCell) {
             pCell.split(',').forEach(function(p) {
               const plate = clean(p);
-              if (plate) busyPlatesMap[plate] = job;
+              if (plate) {
+                busyPlatesMap[plate] = job;
+                pushBusySlot_(plate, {
+                  startISO: rStartISO,
+                  endISO: rEndISO,
+                  startTime: bookingDateValidation.startTime,
+                  endTime: bookingDateValidation.endTime,
+                  rangeText: rangeText,
+                  job: job,
+                  source: 'booking'
+                });
+              }
             });
+          } else if (status === 'pending') {
+            pendingOverlapCount++;
+            const rowCarTypeLc = clean(idx.carType >= 0 ? row[idx.carType] : '').toLowerCase();
+            const isVanReq = rowCarTypeLc.indexOf('van') !== -1 || rowCarTypeLc.indexOf('ตู้') !== -1;
+            const isTruckReq = rowCarTypeLc.indexOf('truck') !== -1 || rowCarTypeLc.indexOf('บรรทุก') !== -1;
+            if (isVanReq) pendingOverlapByType.van++;
+            if (isTruckReq) pendingOverlapByType.truck++;
+            if (!isVanReq && !isTruckReq) pendingOverlapByType.other++;
           }
 
           // skip driver marking จาก booking row ที่เป็นงานซ่อม
@@ -6857,14 +6927,13 @@ function getAvailableVehicles(payload) {
         if (avStatus === 'closed') continue;
         if (resTypeLc !== 'vehicle' && resTypeLc !== 'driver') continue;
 
-        const bStart = parseDateTime_(
-          parseAvailDate_(availData[i][2]),
-          parseAvailTime_(availData[i][3])
-        );
-        let bEnd = parseDateTime_(
-          parseAvailDate_(availData[i][4]) || parseAvailDate_(availData[i][2]),
-          parseAvailTime_(availData[i][5])
-        );
+        const avStartISO = parseAvailDate_(availData[i][2]);
+        const avStartTime = parseAvailTime_(availData[i][3]);
+        const avEndISO = parseAvailDate_(availData[i][4]) || avStartISO;
+        const avEndTime = parseAvailTime_(availData[i][5]);
+
+        const bStart = parseDateTime_(avStartISO, avStartTime);
+        let bEnd = parseDateTime_(avEndISO, avEndTime);
         bEnd = normalizeDriverTripPhaseEnd_(resTypeLc, avTripPhase, bStart, bEnd);
 
         Logger.log('[AdminPanel] Avail row ' + i +
@@ -6880,7 +6949,17 @@ function getAvailableVehicles(payload) {
 
         if (bStart && bEnd && isOverlapping_(reqStart, reqEnd, bStart, bEnd)) {
           if (resTypeLc === 'vehicle') {
-            busyPlatesMap[resId] = reason || 'งดใช้/ซ่อมบำรุง 🔧';
+            const avReason = reason || 'งดใช้/ซ่อมบำรุง 🔧';
+            busyPlatesMap[resId] = avReason;
+            pushBusySlot_(resId, {
+              startISO: avStartISO || '',
+              endISO: avEndISO || avStartISO || '',
+              startTime: avStartTime,
+              endTime: avEndTime,
+              rangeText: formatBusyRange_(avStartISO, avStartTime, avEndISO, avEndTime),
+              job: stripVehicleReasonDriverNotes_(avReason),
+              source: 'availability'
+            });
           } else if (resTypeLc === 'driver') {
             const driverKey = normalizeRadarName_(resId) || resId;
             busyDriversMap[driverKey] = reason || 'ลางาน/พักงาน';
@@ -6916,6 +6995,13 @@ function getAvailableVehicles(payload) {
 
       if (busyPlatesMap[p]) {
         const reasonText = busyPlatesMap[p];
+        const slots = busySlotsMap[p] || [];
+        const uniqueRanges = [];
+        slots.forEach(function(s) {
+          if (s && s.rangeText && uniqueRanges.indexOf(s.rangeText) === -1) {
+            uniqueRanges.push(s.rangeText);
+          }
+        });
         return {
           plate: p,
           name: v.name,
@@ -6923,7 +7009,9 @@ function getAvailableVehicles(payload) {
           active: true,
           available: false,
           badge: formatVehicleUnavailableLabel_(reasonText),
-          busyDetail: stripVehicleReasonDriverNotes_(reasonText)
+          busyDetail: stripVehicleReasonDriverNotes_(reasonText),
+          busyTimeRange: uniqueRanges.join(', '),
+          busySlots: slots
         };
       }
 
@@ -6933,7 +7021,9 @@ function getAvailableVehicles(payload) {
         type: v.type,
         active: true,
         available: true,
-        badge: 'ว่าง'
+        badge: 'ว่าง',
+        busyTimeRange: '',
+        busySlots: []
       };
     });
 
@@ -6961,7 +7051,18 @@ function getAvailableVehicles(payload) {
       };
     });
 
-    return { ok: true, vehicles: vehicleStatus, drivers: driverList };
+    const totalActiveDriverCount = driverList.filter(function(d) { return d.active; }).length;
+    const availableDriverCount = driverList.filter(function(d) { return d.active && !d.isBusy; }).length;
+
+    return {
+      ok: true,
+      vehicles: vehicleStatus,
+      drivers: driverList,
+      pendingOverlapCount: pendingOverlapCount,
+      pendingOverlapByType: pendingOverlapByType,
+      availableDriverCount: availableDriverCount,
+      totalActiveDriverCount: totalActiveDriverCount
+    };
 
   } catch (e) {
     Logger.log('getAvailableVehicles Error: ' + e.stack);

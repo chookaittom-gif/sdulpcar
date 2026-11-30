@@ -572,10 +572,11 @@ function updateCounters() {
 
     function wireDateTimeToLoadVehiclesOnce() {
   const bookingDate = document.getElementById('booking-date');
+  const returnDate = document.getElementById('return-date');
   const bookingStart = document.getElementById('booking-start');
   const bookingEnd = document.getElementById('booking-end');
 
-  const targets = [bookingDate, bookingStart, bookingEnd].filter(Boolean);
+  const targets = [bookingDate, returnDate, bookingStart, bookingEnd].filter(Boolean);
   if (!targets.length) return;
 
   // ✅ guard กัน bind ซ้ำ
@@ -585,13 +586,19 @@ function updateCounters() {
   }
   window.vberryWiredDateTimeInputs = true;
 
-  targets.forEach(inp => {
-    inp.addEventListener('change', () => {
+  let debounceTimer = null;
+  const triggerLoad = () => {
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
       try { loadAvailableVehicles(); } catch (e) { console.warn(e); }
-    });
+    }, 250);
+  };
+
+  targets.forEach(inp => {
+    inp.addEventListener('change', triggerLoad);
   });
 
-  console.log("✅ Wired date/time inputs to loadAvailableVehicles() [ONCE]");
+  console.log("✅ Wired date/time/return-date inputs to loadAvailableVehicles() [ONCE]");
 }
 
 
@@ -2153,7 +2160,16 @@ async function submitBooking(event) {
     console.log("📦 [Payload] พร้อมส่ง:", payload);
 
     const res = await googleScriptRun('createBookingAndBroadcast', payload);
-    if (!res || !res.ok) throw new Error(res.error || 'บันทึกไม่สำเร็จ');
+    if (!res || !res.ok) {
+      const errMsg = (res && res.error) ? res.error : 'บันทึกไม่สำเร็จ';
+      const isConflict = (res && res.code === 'VEHICLE_CONFLICT') || /รถ.*ว่างไม่พอ|ว่างไม่พอ/.test(errMsg);
+      if (isConflict && typeof loadAvailableVehicles === 'function') {
+        try {
+          loadAvailableVehicles(true, { expandDetails: true });
+        } catch (_) {}
+      }
+      throw new Error(errMsg);
+    }
 
     showToast(`🎉 จองสำเร็จ! ID: ${res.id}`, 'success');
     closeBookingForm();
@@ -5231,9 +5247,18 @@ function clampVehicleCountNow(reason, opts) {
 
 // --- [2] ฟังก์ชันโหลดข้อมูลและวาด UI ---
 
-async function loadAvailableVehicles(force) {
+async function loadAvailableVehicles(force, options) {
   const vehicleSelectionDiv = document.getElementById("vehicle-selection");
   if (!vehicleSelectionDiv) return;
+
+  const opts = (options && typeof options === 'object') ? options : {};
+
+  const escHtml = (val) => String(val == null ? '' : val)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 
   const getISO = (el) => {
     if (!el) return "";
@@ -5264,6 +5289,7 @@ async function loadAvailableVehicles(force) {
   const endTime = parse24(document.getElementById("booking-end")?.value);
 
   if (!dateISO || !startTime || !endTime) {
+    loadAvailableVehicles.__LAST_KEY__ = "";
     vehicleSelectionDiv.innerHTML = `<div style="padding:15px; background:#f8fafc; border-radius:12px; color:#64748b; text-align:center; font-size:13px;">ℹ️ ระบุวันและเวลา เพื่อตรวจสอบประเภทรถที่ว่างค่ะ</div>`;
     return;
   }
@@ -5272,7 +5298,26 @@ async function loadAvailableVehicles(force) {
   if (!force && loadAvailableVehicles.__LAST_KEY__ === currentKey) return;
   loadAvailableVehicles.__LAST_KEY__ = currentKey;
 
-  vehicleSelectionDiv.innerHTML = `<div class="text-center p-3"><div class="spinner"></div> เช็คคิวรถ...</div>`;
+  // เก็บประเภทรถที่ผู้ใช้เลือกไว้ก่อนรีเฟรช
+  const prevSelectedTypes = new Set(
+    Array.from(vehicleSelectionDiv.querySelectorAll('input[name="carTypeSelect"]:checked'))
+      .map(cb => String(cb.value || '').trim())
+      .filter(Boolean)
+  );
+  const prevDetailsEl = vehicleSelectionDiv.querySelector('details.vb-avail-details');
+  const prevDetailsOpen = prevDetailsEl ? prevDetailsEl.open : false;
+
+  // Sequence guard กัน response เก่ากลับมาทับผลใหม่
+  const reqSeq = (loadAvailableVehicles.__REQ_SEQ__ || 0) + 1;
+  loadAvailableVehicles.__REQ_SEQ__ = reqSeq;
+  window.__VB_CAN_SUBMIT__ = false;
+
+  vehicleSelectionDiv.innerHTML = `
+    <div class="vb-avail-header">
+      <div class="vb-avail-title">🚐 เลือกประเภทรถที่ต้องการจอง</div>
+      <button type="button" class="vb-avail-refresh-btn" disabled aria-busy="true">⏳ กำลังเช็ก...</button>
+    </div>
+    <div class="text-center p-3"><div class="spinner"></div> เช็คคิวรถว่าง...</div>`;
 
   try {
     const payload = { date: dateISO, endDate: endDateISO, startTime, endTime };
@@ -5280,46 +5325,157 @@ async function loadAvailableVehicles(force) {
       google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).getAvailableVehicles(payload);
     });
 
+    // ถ้ามี request ใหม่กว่าถูกยิงไปแล้ว ให้ทิ้งผลเก่าทันที
+    if (reqSeq !== loadAvailableVehicles.__REQ_SEQ__) return;
+
     if (!res || !res.ok) throw new Error(res?.error || "โหลดไม่สำเร็จ");
 
-    const vanAvail = res.vehicles.filter(v => v.available && (v.type === 'van' || String(v.type).includes('ตู้'))).length;
-    const truckAvail = res.vehicles.filter(v => v.available && (v.type === 'truck' || String(v.type).includes('บรรทุก'))).length;
+    const vehicles = Array.isArray(res.vehicles) ? res.vehicles : [];
+    const isVanType = (v) => v.type === 'van' || String(v.type || '').includes('ตู้');
+    const isTruckType = (v) => v.type === 'truck' || String(v.type || '').includes('บรรทุก');
+
+    const vanList = vehicles.filter(isVanType);
+    const truckList = vehicles.filter(isTruckType);
+    const otherList = vehicles.filter(v => !isVanType(v) && !isTruckType(v));
+
+    const vanAvail = vanList.filter(v => v.available).length;
+    const truckAvail = truckList.filter(v => v.available).length;
+    const totalAvail = vehicles.filter(v => v.available).length;
+    const totalCount = vehicles.length;
 
     // 🍓 เก็บค่าลง Global
     window.__VB_AVAIL = { van: vanAvail, truck: truckAvail };
-
-    let html = `<div style="margin-bottom:8px; font-weight:800; font-size:13px; color:#475569;">🚐 เลือกประเภทรถที่ต้องการจอง</div>
-                <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">`;
+    window.__VB_CAN_SUBMIT__ = true;
 
     const types = [
-      { id: 'van', name: 'รถตู้', icon: '🚐', avail: vanAvail },
-      { id: 'truck', name: 'รถบรรทุก', icon: '🚚', avail: truckAvail }
+      { id: 'van', name: 'รถตู้', icon: '🚐', avail: vanAvail, total: vanList.length },
+      { id: 'truck', name: 'รถบรรทุก', icon: '🚚', avail: truckAvail, total: truckList.length }
     ];
+
+    let html = `
+      <div class="vb-avail-header">
+        <div class="vb-avail-title">🚐 เลือกประเภทรถที่ต้องการจอง</div>
+        <button type="button" class="vb-avail-refresh-btn" onclick="loadAvailableVehicles(true)" title="รีเฟรชสถานะรถว่างล่าสุด">🔄 รีเฟรช</button>
+      </div>
+      <div class="vb-type-grid">`;
 
     types.forEach(t => {
       const isFull = t.avail === 0;
+      const shouldCheck = !isFull && prevSelectedTypes.has(t.id);
+      const selectedStyle = shouldCheck
+        ? 'border-color:#4f46e5; background:#f5f3ff; box-shadow:0 4px 12px rgba(79,70,229,0.15); transform:translateY(-2px);'
+        : 'border-color:#e2e8f0; background:#fff; box-shadow:none; transform:translateY(0);';
       html += `
-        <label style="cursor:${isFull ? 'not-allowed' : 'pointer'}; opacity:${isFull ? '0.6' : '1'}; position:relative;">
-          <input type="checkbox" name="carTypeSelect" value="${t.id}" ${isFull ? 'disabled' : ''} 
+        <label style="cursor:${isFull ? 'not-allowed' : 'pointer'}; opacity:${isFull ? '0.6' : '1'}; position:relative; min-width:0;">
+          <input type="checkbox" name="carTypeSelect" value="${t.id}" ${isFull ? 'disabled' : ''} ${shouldCheck ? 'checked' : ''}
                  onchange="handleTypeSelection(this)" style="display:none;">
-          <div class="type-card" id="card-${t.id}" style="padding:10px 8px; border:2px solid #e2e8f0; border-radius:12px; text-align:center; transition:all 0.2s ease; background:#fff; display:flex; flex-direction:column; align-items:center; min-height:80px; justify-content:center;">
+          <div class="type-card" id="card-${t.id}" style="padding:10px 8px; border:2px solid #e2e8f0; border-radius:12px; text-align:center; transition:all 0.2s ease; display:flex; flex-direction:column; align-items:center; min-height:80px; justify-content:center; ${selectedStyle}">
             <div style="font-size:20px; margin-bottom:2px;">${t.icon}</div>
             <div style="font-weight:800; font-size:13px; color:#1e293b;">${t.name}</div>
             <div style="font-size:11px; color:${isFull ? '#dc2626' : '#16a34a'}; font-weight:700;">
-              ${isFull ? 'เต็มแล้ว' : 'ว่าง ' + t.avail}
+              ${isFull ? 'เต็มแล้ว' : `ว่าง ${t.avail} / ${t.total} คัน`}
             </div>
           </div>
         </label>`;
     });
 
     html += `</div>`;
+
+    // ป้ายเตือนอ่อนๆ (ไม่บล็อก): คำขอ Pending ซ้อน + คนขับว่าง 0 คน
+    const warnings = [];
+    const pendingOverlap = Number(res.pendingOverlapCount || 0);
+    if (pendingOverlap > 0) {
+      warnings.push(`⏳ มีคำขอรออนุมัติซ้อนในช่วงเวลานี้ ${pendingOverlap} รายการ (แอดมินจะพิจารณาจัดสรรรถตามลำดับ)`);
+    }
+    if (typeof res.availableDriverCount === 'number' && Number(res.totalActiveDriverCount || 0) > 0 && res.availableDriverCount === 0) {
+      warnings.push(`⚠️ ขณะนี้ไม่มีพนักงานขับรถว่างในช่วงเวลานี้ (แอดมินจะพิจารณาจัดสรรเพิ่มเติม)`);
+    }
+    if (warnings.length > 0) {
+      html += `<div class="vb-avail-warnings">${warnings.map(w => `<div class="vb-avail-warning-item">${escHtml(w)}</div>`).join('')}</div>`;
+    }
+
+    // แถบพับ/กางแสดงสถานะรถแต่ละคัน
+    if (totalCount > 0) {
+      const shouldOpen = Boolean(opts.expandDetails || prevDetailsOpen || totalAvail === 0);
+      const renderVehicleRows = (list) => list.map(v => {
+        const plateText = escHtml(v.plate || '-');
+        const nameText = v.name && v.name !== v.plate ? ` · ${escHtml(v.name)}` : '';
+        if (v.available) {
+          return `
+            <div class="vb-veh-row vb-veh-available">
+              <div class="vb-veh-main">
+                <span class="vb-veh-pill vb-pill-ok">ว่าง</span>
+                <span class="vb-veh-plate">${plateText}${nameText}</span>
+              </div>
+            </div>`;
+        }
+        if (v.active === false) {
+          return `
+            <div class="vb-veh-row vb-veh-inactive">
+              <div class="vb-veh-main">
+                <span class="vb-veh-pill vb-pill-maint">${escHtml(v.badge || 'งดใช้/ซ่อมบำรุง')}</span>
+                <span class="vb-veh-plate">${plateText}${nameText}</span>
+              </div>
+            </div>`;
+        }
+        const slots = Array.isArray(v.busySlots) && v.busySlots.length > 0
+          ? v.busySlots
+          : [{ rangeText: v.busyTimeRange || '', job: v.busyDetail || v.badge || 'ติดภารกิจ' }];
+        const slotsHtml = slots.map(s => {
+          const timeHtml = s.rangeText ? `<span class="vb-veh-time">🕒 ${escHtml(s.rangeText)}</span>` : '';
+          const jobHtml = s.job ? `<span class="vb-veh-job">${escHtml(s.job)}</span>` : '';
+          return `<div class="vb-veh-slot">${timeHtml}${jobHtml}</div>`;
+        }).join('');
+        return `
+          <div class="vb-veh-row vb-veh-busy">
+            <div class="vb-veh-main">
+              <span class="vb-veh-pill vb-pill-busy">${escHtml(v.badge || 'ติดภารกิจ')}</span>
+              <span class="vb-veh-plate">${plateText}${nameText}</span>
+            </div>
+            <div class="vb-veh-slots">${slotsHtml}</div>
+          </div>`;
+      }).join('');
+
+      const groups = [
+        { label: '🚐 รถตู้', list: vanList },
+        { label: '🚚 รถบรรทุก', list: truckList },
+        { label: '🚗 รถอื่นๆ', list: otherList }
+      ].filter(g => g.list.length > 0);
+
+      html += `
+        <details class="vb-avail-details" ${shouldOpen ? 'open' : ''}>
+          <summary class="vb-avail-summary">
+            <span>ดูสถานะรถแต่ละคัน (ว่าง ${totalAvail} / ทั้งหมด ${totalCount} คัน)</span>
+            <span class="vb-avail-chevron" aria-hidden="true">▾</span>
+          </summary>
+          <div class="vb-avail-list">
+            ${groups.map(g => `
+              <div class="vb-veh-group">
+                <div class="vb-veh-group-title">${g.label}</div>
+                ${renderVehicleRows(g.list)}
+              </div>
+            `).join('')}
+          </div>
+        </details>`;
+    }
+
     vehicleSelectionDiv.innerHTML = html;
-    
-    // รีเซ็ตสถานะปุ่ม
+
+    // ซิงค์ค่า hidden carType และรีเซ็ตสถานะจำนวนรถ
+    const carTypeHidden = document.getElementById('carType') || document.querySelector('[name="carType"]');
+    const stillSelected = Array.from(vehicleSelectionDiv.querySelectorAll('input[name="carTypeSelect"]:checked'))
+      .map(cb => cb.value);
+    if (carTypeHidden) carTypeHidden.value = stillSelected.join(',');
     clampVehicleCountNow('refresh UI');
 
   } catch (err) {
-    vehicleSelectionDiv.innerHTML = `<div style="padding:10px; background:#fef2f2; border-radius:10px; color:#dc2626; font-size:12px;">❌ ${err.message}</div>`;
+    if (reqSeq !== loadAvailableVehicles.__REQ_SEQ__) return;
+    window.__VB_CAN_SUBMIT__ = false;
+    vehicleSelectionDiv.innerHTML = `
+      <div class="vb-avail-error">
+        <span>❌ ${escHtml(err.message || 'ไม่สามารถตรวจสอบรถว่างได้')}</span>
+        <button type="button" class="vb-avail-refresh-btn" onclick="loadAvailableVehicles(true)">ลองใหม่</button>
+      </div>`;
   }
 }
 
