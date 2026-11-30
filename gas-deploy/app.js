@@ -3174,6 +3174,10 @@ function closeModalA11y(id) {
         document.activeElement.blur();
     }
     
+    if (id === 'activity-modal') {
+        window.__CURRENT_DETAIL_ID__ = null;
+    }
+    
     modal.setAttribute('aria-hidden', 'true');
     modal.classList.remove('active', 'show', 'is-open');
     modal.style.display = 'none';
@@ -7273,31 +7277,9 @@ window.openAssignmentModal = async function (bookingId) {
   const map = (window.bookingsById = window.bookingsById || new Map());
 
   try {
-    let freshBooking = null;
-    try {
-      const runner = (typeof window.googleScriptRunLimited === 'function')
-        ? window.googleScriptRunLimited
-        : window.googleScriptRun;
-
-      const freshRes = await runner('getById', id);
-      if (freshRes && freshRes.ok && freshRes.data) {
-        freshBooking = freshRes.data;
-      }
-    } catch (e) {
-      console.warn('[openAssignmentModal] fresh booking fetch failed:', e);
-    }
-
-    const booking = freshBooking || map.get(id) || (Array.isArray(window.allBookingsData)
+    let booking = map.get(id) || (Array.isArray(window.allBookingsData)
       ? window.allBookingsData.find(b => String(b.bookingId) === id)
       : null);
-
-    if (!booking) {
-      if (typeof showToast === 'function') showToast('ไม่พบข้อมูล ID: ' + id, 'error');
-      return;
-    }
-
-    map.set(id, booking);
-    window.__ASSIGN_CTX__ = Object.assign({}, booking);
 
     const toText = (v) => String(v == null ? '' : v).trim();
     const safeEscape = (v) => (typeof escapeHtml === 'function' ? escapeHtml(toText(v)) : toText(v));
@@ -7329,121 +7311,185 @@ window.openAssignmentModal = async function (bookingId) {
       return cleaned ? ('tel:' + cleaned) : '';
     };
 
-    const requestedCountRaw = toText(booking.vehicleCount || booking.requestedCount || booking.reqCount || 1);
-    let requestedCount = parseInt(requestedCountRaw, 10);
-    if (isNaN(requestedCount) || requestedCount < 1) requestedCount = 1;
+    const renderBookingSummary = (b) => {
+      map.set(id, b);
+      window.__ASSIGN_CTX__ = Object.assign({}, b);
 
-    const requestedType = normalizeCarType(booking.carType);
-    const paxLabel = formatPax(booking.passengers);
-    const position = normalizePos(booking.position);
-    let posIcon = '👤';
-    if (position === 'อาจารย์') posIcon = '👩‍🏫';
-    else if (position === 'เจ้าหน้าที่') posIcon = '🧑‍💼';
-    else if (position === 'นักศึกษา') posIcon = '🎓';
+      const requestedCountRaw = toText(b.vehicleCount || b.requestedCount || b.reqCount || 1);
+      let requestedCount = parseInt(requestedCountRaw, 10);
+      if (isNaN(requestedCount) || requestedCount < 1) requestedCount = 1;
 
-    const phoneText = toText(booking.phone);
-    const phoneHref = safeTelHref(phoneText);
+      const requestedType = normalizeCarType(b.carType);
+      const paxLabel = formatPax(b.passengers);
+      const position = normalizePos(b.position);
+      let posIcon = '👤';
+      if (position === 'อาจารย์') posIcon = '👩‍🏫';
+      else if (position === 'เจ้าหน้าที่') posIcon = '🧑‍💼';
+      else if (position === 'นักศึกษา') posIcon = '🎓';
 
-    let rawJobType = toText(booking.workType || booking.jobType);
-    let rawProject = toText(booking.workName || booking.projectName);
+      const phoneText = toText(b.phone);
+      const phoneHref = safeTelHref(phoneText);
 
-    let purposeHtml = rawJobType ? safeEscape(rawJobType) : '<span style="color:#94a3b8; font-style:italic;">ไม่ระบุ</span>';
-    let projectHtml = rawProject ? safeEscape(rawProject) : '<span style="color:#94a3b8; font-style:italic;">ไม่ระบุ</span>';
+      let rawJobType = toText(b.workType || b.jobType);
+      let rawProject = toText(b.workName || b.projectName);
 
-    window.__ASSIGN_CTX__.requestedCount = requestedCount;
-    window.__ASSIGN_CTX__.originalType = requestedType;
+      let purposeHtml = rawJobType ? safeEscape(rawJobType) : '<span style="color:#94a3b8; font-style:italic;">ไม่ระบุ</span>';
+      let projectHtml = rawProject ? safeEscape(rawProject) : '<span style="color:#94a3b8; font-style:italic;">ไม่ระบุ</span>';
 
-    // 🍓 BERRY FIX: earlyCloseBtn display ย้ายไปหลัง applyAssignmentFooterResponsive (ดูด้านล่าง)
+      window.__ASSIGN_CTX__.requestedCount = requestedCount;
+      window.__ASSIGN_CTX__.originalType = requestedType;
 
-    const summaryEl = document.getElementById('assignment-booking-summary');
-    if (summaryEl) {
-      summaryEl.innerHTML = `
-        <div style="margin-bottom: 20px; border-bottom: 2px solid var(--primary); padding-bottom: 10px;">
-          <h4 style="color: var(--primary); margin: 0; font-size: 1.1rem; font-weight: bold;">📋 รายละเอียดการขอใช้รถ</h4>
-        </div>
-
-        <div class="info-item" style="margin-bottom: 16px;">
-          <span class="info-label" style="display: block; color: var(--gray-dark); font-size: 0.85rem; font-weight: 700; margin-bottom: 4px;">👤 ผู้จอง / ตำแหน่ง</span>
-          <span class="info-value text-primary font-weight-bold" style="font-size: 1.05rem; display: block; line-height: 1.3;">
-            ${safeEscape(booking.name)}
-            ${position ? `<span style="font-size:0.9rem; color:#64748b; font-weight:normal; margin-left:6px;">(${posIcon} ${safeEscape(position)})</span>` : ``}
-          </span>
-          ${phoneHref
-            ? `<a href="${safeEscape(phoneHref)}" style="font-size: 0.9rem; color: #2563eb; text-decoration: none; display:inline-block; margin-top:4px;">📞 ${safeEscape(phoneText)}</a>`
-            : `<div style="font-size: 0.9rem; color: #64748b; margin-top:4px;">📞 ไม่ระบุ</div>`
-          }
-        </div>
-
-        <div class="info-item" style="margin-bottom: 16px; background:#f8fafc; padding:12px; border-radius:8px; border:1px solid #e2e8f0; box-shadow: 0 1px 2px rgba(0,0,0,0.02);">
-          <div style="margin-bottom: 8px;">
-            <span class="info-label" style="display: block; color:#475569; font-size: 0.8rem; font-weight: 700; margin-bottom:2px;">🎯 ประเภทงาน:</span>
-            <span class="info-value" style="display: block; color:#1e293b; font-weight:600;">${purposeHtml}</span>
+      const summaryEl = document.getElementById('assignment-booking-summary');
+      if (summaryEl) {
+        summaryEl.innerHTML = `
+          <div style="margin-bottom: 20px; border-bottom: 2px solid var(--primary); padding-bottom: 10px;">
+            <h4 style="color: var(--primary); margin: 0; font-size: 1.1rem; font-weight: bold;">📋 รายละเอียดการขอใช้รถ</h4>
           </div>
-          <div style="border-top:1px dashed #cbd5e1; margin: 8px 0;"></div>
-          <div>
-            <span class="info-label" style="display: block; color:#475569; font-size: 0.8rem; font-weight: 700; margin-bottom:2px;">📝 ชื่องาน/โครงการ:</span>
-            <span class="info-value" style="display: block; color:#1e293b;">${projectHtml}</span>
+
+          <div class="info-item" style="margin-bottom: 16px;">
+            <span class="info-label" style="display: block; color: var(--gray-dark); font-size: 0.85rem; font-weight: 700; margin-bottom: 4px;">👤 ผู้จอง / ตำแหน่ง</span>
+            <span class="info-value text-primary font-weight-bold" style="font-size: 1.05rem; display: block; line-height: 1.3;">
+              ${safeEscape(b.name)}
+              ${position ? `<span style="font-size:0.9rem; color:#64748b; font-weight:normal; margin-left:6px;">(${posIcon} ${safeEscape(position)})</span>` : ``}
+            </span>
+            ${phoneHref
+              ? `<a href="${safeEscape(phoneHref)}" style="font-size: 0.9rem; color: #2563eb; text-decoration: none; display:inline-block; margin-top:4px;">📞 ${safeEscape(phoneText)}</a>`
+              : `<div style="font-size: 0.9rem; color: #64748b; margin-top:4px;">📞 ไม่ระบุ</div>`
+            }
           </div>
-        </div>
 
-        <div class="info-item" style="margin-bottom: 12px;">
-          <span class="info-label" style="display: block; color: var(--gray-dark); font-size: 0.85rem; font-weight: 700;">📅 วันเวลาเดินทาง</span>
-          <span class="info-value" style="display: block; margin-top: 2px;">
-            ${safeEscape(fmt(booking.startDate))} ${booking.startTime} ถึง ${safeEscape(fmt(booking.endDate))} ${booking.endTime}
-          </span>
-        </div>
+          <div class="info-item" style="margin-bottom: 16px; background:#f8fafc; padding:12px; border-radius:8px; border:1px solid #e2e8f0; box-shadow: 0 1px 2px rgba(0,0,0,0.02);">
+            <div style="margin-bottom: 8px;">
+              <span class="info-label" style="display: block; color:#475569; font-size: 0.8rem; font-weight: 700; margin-bottom:2px;">🎯 ประเภทงาน:</span>
+              <span class="info-value" style="display: block; color:#1e293b; font-weight:600;">${purposeHtml}</span>
+            </div>
+            <div style="border-top:1px dashed #cbd5e1; margin: 8px 0;"></div>
+            <div>
+              <span class="info-label" style="display: block; color:#475569; font-size: 0.8rem; font-weight: 700; margin-bottom:2px;">📝 ชื่องาน/โครงการ:</span>
+              <span class="info-value" style="display: block; color:#1e293b;">${projectHtml}</span>
+            </div>
+          </div>
 
-        <div class="info-item" style="margin-bottom: 12px;">
-          <span class="info-label" style="display: block; color: var(--gray-dark); font-size: 0.85rem; font-weight: 700;">👥 จำนวนผู้ร่วมเดินทาง</span>
-          <span class="info-value" style="display: block; margin-top: 2px; font-weight: bold; color: var(--dark);">
-            ${safeEscape(paxLabel)}
-          </span>
-        </div>
-
-        <div style="display: flex; align-items: stretch; gap: 12px; margin: 15px 0; background: #f8fafc; padding: 12px; border-radius: 10px; border: 1px solid #e2e8f0; box-shadow: inset 0 2px 4px rgba(0,0,0,0.02);">
-          <div style="flex: 1; display: flex; flex-direction: column; justify-content: center;">
-            <span class="info-label" style="font-size: 0.75rem; color: #64748b; font-weight: 700; margin-bottom: 4px;">🚘 ประเภทรถ</span>
-            <span id="assign-type-badge" class="badge bg-warning text-dark" style="font-size: 0.85rem; width: fit-content; padding: 4px 8px; border-radius: 6px;">
-              ${safeEscape(requestedType)}
+          <div class="info-item" style="margin-bottom: 12px;">
+            <span class="info-label" style="display: block; color: var(--gray-dark); font-size: 0.85rem; font-weight: 700;">📅 วันเวลาเดินทาง</span>
+            <span class="info-value" style="display: block; margin-top: 2px;">
+              ${safeEscape(fmt(b.startDate))} ${b.startTime} ถึง ${safeEscape(fmt(b.endDate))} ${b.endTime}
             </span>
           </div>
-          <div style="width: 1px; background: #cbd5e1; margin: 0 4px;"></div>
-          <div style="flex: 1; display: flex; flex-direction: column; justify-content: center;">
-            <span class="info-label" style="font-size: 0.75rem; color: #64748b; font-weight: 700; margin-bottom: 4px;">🔢 จำนวนอนุมัติ (คัน)</span>
-            <input type="number" id="assign-actual-count" class="form-control"
-                   value="${requestedCount}" min="1" max="10"
-                   style="height: 36px; font-weight: bold; border-color: var(--primary); text-align: center; box-sizing: border-box; width: 100%; border-radius: 6px;">
-            <div id="assign-msg-box" style="font-size:0.75rem; margin-top:6px; font-weight:600; line-height: 1.2;"></div>
+
+          <div class="info-item" style="margin-bottom: 12px;">
+            <span class="info-label" style="display: block; color: var(--gray-dark); font-size: 0.85rem; font-weight: 700;">👥 จำนวนผู้ร่วมเดินทาง</span>
+            <span class="info-value" style="display: block; margin-top: 2px; font-weight: bold; color: var(--dark);">
+              ${safeEscape(paxLabel)}
+            </span>
           </div>
-        </div>
 
-        <div style="margin-top: 1.5rem;">
-          <button type="button" class="btn btn-sm btn-outline btn-block"
-                  style="width: 100%; border: 1px solid #cbd5e1; color: #64748b; background: white; font-size: 0.85rem; padding: 8px; border-radius: 6px; font-weight: 600;"
-                  onclick="handleClearSelection()">🧹 ล้างการเลือกรถ</button>
-        </div>
-      `;
+          <div style="display: flex; align-items: stretch; gap: 12px; margin: 15px 0; background: #f8fafc; padding: 12px; border-radius: 10px; border: 1px solid #e2e8f0; box-shadow: inset 0 2px 4px rgba(0,0,0,0.02);">
+            <div style="flex: 1; display: flex; flex-direction: column; justify-content: center;">
+              <span class="info-label" style="font-size: 0.75rem; color: #64748b; font-weight: 700; margin-bottom: 4px;">🚘 ประเภทรถ</span>
+              <span id="assign-type-badge" class="badge bg-warning text-dark" style="font-size: 0.85rem; width: fit-content; padding: 4px 8px; border-radius: 6px;">
+                ${safeEscape(requestedType)}
+              </span>
+            </div>
+            <div style="width: 1px; background: #cbd5e1; margin: 0 4px;"></div>
+            <div style="flex: 1; display: flex; flex-direction: column; justify-content: center;">
+              <span class="info-label" style="font-size: 0.75rem; color: #64748b; font-weight: 700; margin-bottom: 4px;">🔢 จำนวนอนุมัติ (คัน)</span>
+              <input type="number" id="assign-actual-count" class="form-control"
+                     value="${requestedCount}" min="1" max="10"
+                     style="height: 36px; font-weight: bold; border-color: var(--primary); text-align: center; box-sizing: border-box; width: 100%; border-radius: 6px;">
+              <div id="assign-msg-box" style="font-size:0.75rem; margin-top:6px; font-weight:600; line-height: 1.2;"></div>
+            </div>
+          </div>
 
-      setTimeout(() => {
-        const inputCnt = document.getElementById('assign-actual-count');
-        if (inputCnt) {
-          inputCnt.addEventListener('input', () => {
+          <div style="margin-top: 1.5rem;">
+            <button type="button" class="btn btn-sm btn-outline btn-block"
+                    style="width: 100%; border: 1px solid #cbd5e1; color: #64748b; background: white; font-size: 0.85rem; padding: 8px; border-radius: 6px; font-weight: 600;"
+                    onclick="handleClearSelection()">🧹 ล้างการเลือกรถ</button>
+          </div>
+        `;
+
+        setTimeout(() => {
+          const inputCnt = document.getElementById('assign-actual-count');
+          if (inputCnt) {
+            inputCnt.addEventListener('input', () => {
+              if (typeof checkAssignmentStatus === 'function') checkAssignmentStatus();
+            });
             if (typeof checkAssignmentStatus === 'function') checkAssignmentStatus();
-          });
-          if (typeof checkAssignmentStatus === 'function') checkAssignmentStatus();
-        }
-      }, 50);
-    }
+          }
+        }, 50);
+      }
+    };
 
     const listEl = document.getElementById('assignment-vehicle-list');
     if (listEl) {
       listEl.innerHTML = '<div class="text-center py-5"><div class="spinner"></div><p class="mt-2 text-muted" style="font-size: 0.9rem;">กำลังตรวจสอบคิวรถและพนักงานขับรถ...</p></div>';
+    }
 
+    const modal = document.getElementById('assignment-modal');
+    const footer = modal ? modal.querySelector('.modal-footer') : null;
+
+    if (footer) {
+      footer.removeAttribute('style');
+      if (typeof applyAssignmentFooterResponsive === 'function') {
+        applyAssignmentFooterResponsive();
+      }
+      if (typeof installAssignmentFooterResponsiveOnce === 'function') {
+        installAssignmentFooterResponsiveOnce();
+      }
+    }
+
+    const earlyCloseBtnFinal = document.getElementById('assignment-close-job-btn');
+    if (earlyCloseBtnFinal) {
+      earlyCloseBtnFinal.setAttribute('style', 'display: none !important;');
+    }
+
+    // 🚀 เปิด Assignment Modal ทันทีเพื่อให้ผู้ใช้เห็นการตอบสนองแบบ Instant
+    if (booking) {
+      renderBookingSummary(booking);
+      if (typeof openModalA11y === 'function') openModalA11y('assignment-modal');
+    } else {
+      const summaryEl = document.getElementById('assignment-booking-summary');
+      if (summaryEl) {
+        summaryEl.innerHTML = '<div class="text-center py-4"><div class="spinner"></div><p class="mt-2 text-muted" style="font-size: 0.9rem;">กำลังโหลดข้อมูลการจอง...</p></div>';
+      }
+      if (typeof openModalA11y === 'function') openModalA11y('assignment-modal');
+    }
+
+    const runner = (typeof window.googleScriptRunLimited === 'function')
+      ? window.googleScriptRunLimited
+      : window.googleScriptRun;
+
+    // โหลดข้อมูลล่าสุด (ถ้ายังไม่มีใน cache ต้องรอ getById ก่อนเพื่อเอาวันเวลาไปเช็คคิวรถ แต่ถ้ามีแล้วให้ยิงคู่ขนานได้เลย)
+    if (!booking) {
       try {
-        const runner = (typeof window.googleScriptRunLimited === 'function')
-          ? window.googleScriptRunLimited
-          : window.googleScriptRun;
+        const freshRes = await runner('getById', id);
+        if (freshRes && freshRes.ok && freshRes.data) {
+          booking = freshRes.data;
+        }
+      } catch (e) {
+        console.warn('[openAssignmentModal] fresh booking fetch failed:', e);
+      }
 
+      if (!booking) {
+        if (typeof closeModalA11y === 'function') closeModalA11y('assignment-modal');
+        if (typeof showToast === 'function') showToast('ไม่พบข้อมูล ID: ' + id, 'error');
+        return;
+      }
+      renderBookingSummary(booking);
+    } else {
+      // Background sync ข้อมูลการจองล่าสุดโดยไม่บล็อกการดึงคิวรถ
+      runner('getById', id).then(freshRes => {
+        if (freshRes && freshRes.ok && freshRes.data) {
+          booking = freshRes.data;
+          if (window.__ASSIGN_CTX__ && String(window.__ASSIGN_CTX__.bookingId || window.__ASSIGN_CTX__.id) === id) {
+            renderBookingSummary(booking);
+          }
+        }
+      }).catch(e => console.warn('[openAssignmentModal] background getById failed:', e));
+    }
+
+    if (listEl) {
+      try {
         const res = await runner('getAvailableVehicles', {
           bookingId: id,
           startDate: booking.startDate, endDate: booking.endDate,
@@ -7528,54 +7574,6 @@ window.openAssignmentModal = async function (bookingId) {
         listEl.innerHTML = `<div class="alert alert-danger text-center" style="border-radius: 8px;">เกิดข้อผิดพลาด: ${safeEscape(e.message)}</div>`;
       }
     }
-
-    const modal = document.getElementById('assignment-modal');
-    const footer = modal ? modal.querySelector('.modal-footer') : null;
-
-    if (footer) {
-      footer.removeAttribute('style');
-      if (typeof applyAssignmentFooterResponsive === 'function') {
-        applyAssignmentFooterResponsive();
-      }
-      if (typeof installAssignmentFooterResponsiveOnce === 'function') {
-        installAssignmentFooterResponsiveOnce();
-      }
-    }
-
-    // ANCHOR: assignment modal early close
-    const earlyCloseBtnFinal = document.getElementById('assignment-close-job-btn');
-    if (earlyCloseBtnFinal) {
-      const dStrForCheck = String(booking.driver || booking.assignedDriver || '');
-      const dArrForCheck = dStrForCheck.split(',').filter(Boolean);
-      
-      const user = window.currentUser || { isLoggedIn: false, role: 'Guest' };
-      const roleLc = String(user.role || '').toLowerCase().trim();
-      const isAdminLevel = ['admin', 'admindriver', 'admin_driver'].includes(roleLc);
-      
-      const cleanStrForRoleChk = (str) => String(str || '').replace(/\s+/g, '').toLowerCase();
-      const uNameCl = cleanStrForRoleChk(user.name);
-      const uUserCl = cleanStrForRoleChk(user.username);
-      const uDispCl = cleanStrForRoleChk(user.displayName);
-      const uFirstNameCl = uDispCl ? uDispCl.substring(0, 5) : (uNameCl ? uNameCl.substring(0, 5) : '');
-      
-      const isAssignedToMe = (roleLc === 'driver') && dArrForCheck.some(d => {
-        const dCl = cleanStrForRoleChk(d);
-        if (!dCl) return false;
-        if (uNameCl && dCl.includes(uNameCl)) return true;
-        if (uUserCl && dCl.includes(uUserCl)) return true;
-        if (uDispCl && dCl.includes(uDispCl)) return true;
-        if (uFirstNameCl && uFirstNameCl.length >= 3 && dCl.includes(uFirstNameCl)) return true;
-        return false;
-      });
-      
-      const canShow = typeof window.canShowEarlyCloseButton === 'function' ? window.canShowEarlyCloseButton(booking) : false;
-      console.log('[selfTest] openAssignmentModal check:', { role: roleLc, isAssignedToMe, canShow, uNameCl, uUserCl, uDispCl, drivers: dArrForCheck });
-      
-      // 🍓 BERRY FIX: ซ่อนปุ่ม "ปิดงานก่อนเวลา" จาก Assignment Modal เสมอ โชว์แค่ Detail Modal จุดเดียว
-      earlyCloseBtnFinal.setAttribute('style', 'display: none !important;');
-    }
-
-    if (typeof openModalA11y === 'function') openModalA11y('assignment-modal');
 
   } finally {
     window.__assignmentModalBusy = false;
@@ -7951,30 +7949,14 @@ window.handleAssignmentEarlyClose = async function () {
 
 window.handleAssignmentReject = async function () {
   if (!window.__ASSIGN_CTX__) return;
+  const bookingId = String(window.__ASSIGN_CTX__.bookingId || window.__ASSIGN_CTX__.id || '').trim();
+  if (!bookingId) return;
 
-  const reason = prompt("กรุณาระบุเหตุผลที่ 'ไม่อนุมัติ' (ถ้ามี):", "");
-  if (reason === null) return;
-
-  const payload = {
-    bookingId: window.__ASSIGN_CTX__.bookingId,
-    status: 'rejected',
-    reason: reason || 'ไม่อนุมัติการจอง'
-  };
-
-  const rejectBtn = document.getElementById('assignment-reject-btn');
-  if (typeof setBtnLoading === 'function') setBtnLoading(rejectBtn, true);
-
-  try {
-    const res = await googleScriptRunLimited('updateBookingStatus', payload);
-    if (!res || !res.ok) throw new Error(res?.error || 'Reject failed');
-
-    await refreshBookingUiAfterMutation({ forceSync: true });
-    if (typeof showToast === 'function') showToast('⛔ ปฏิเสธการจองเรียบร้อย', 'info');
-    if (typeof closeModalA11y === 'function') closeModalA11y('assignment-modal');
-  } catch (err) {
-    if (typeof showToast === 'function') showToast('Error: ' + err.message, 'error');
-  } finally {
-    if (typeof setBtnLoading === 'function') setBtnLoading(rejectBtn, false);
+  if (typeof closeModalA11y === 'function') {
+    closeModalA11y('assignment-modal');
+  }
+  if (typeof window.openRejectAndCloseDetails === 'function') {
+    window.openRejectAndCloseDetails(bookingId);
   }
 };
 
