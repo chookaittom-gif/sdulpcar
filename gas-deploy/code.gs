@@ -525,8 +525,7 @@ function getMainData_(options) {
       const isSoftClosed = /(closed|completed|done|finish|ปิด|เสร็จ|จบ)/.test(statusRaw);
 
       const aEndObj = actualEndsMap[id];
-      const useActualEnd = !!(aEndObj && isSoftClosed);
-      // ใช้ Actual End เฉพาะงานที่สถานะเป็นงานปิดจริงเท่านั้น (กันข้อมูลค้าง)
+      const useActualEnd = !!(aEndObj && (statusKey === 'approved' || statusKey === 'driver_special_approved'));
       const finalEndDate = useActualEnd ? aEndObj.actualEndDate : baseEndDate;
       const finalEndTime = useActualEnd ? aEndObj.actualEndTime : baseEndTime;
       
