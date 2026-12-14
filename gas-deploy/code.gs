@@ -4295,15 +4295,35 @@ function statusLabelThai_(statusKey) {
 function checkResourcesConflict_(sh, idx, sDate, sTime, eDate, eTime, excludeId, checkVehicles, checkDrivers, allowOverride) {
     if ((!checkVehicles || !checkVehicles.length) && (!checkDrivers || !checkDrivers.length)) return { hasConflict: false };
     
-    // [BERRY FIX] ตรวจสอบ Availability Engine (การลางาน/ซ่อมบำรุง) เป็นด่านแรก
+    // [BERRY FIX] ตรวจสอบสวิตช์พักงาน/งดใช้แบบ Manual (DriverStatus / VehicleAvailability) และ Availability Engine เป็นด่านแรก
+    const hasSettingReader = (typeof readSettingKV_ === 'function' && typeof parseBoolMap_ === 'function');
+    const resolveActiveFlag = (map, rawKey, normKey) => {
+        if (!map) return true;
+        if (rawKey && Object.prototype.hasOwnProperty.call(map, rawKey)) return map[rawKey] !== false;
+        if (normKey && Object.prototype.hasOwnProperty.call(map, normKey)) return map[normKey] !== false;
+        return true;
+    };
+
     if (checkDrivers && checkDrivers.length > 0) {
+        const dStatusMap = hasSettingReader ? parseBoolMap_(readSettingKV_('DriverStatus').val) : null;
         for (let d of checkDrivers) {
+           const dName = String(d || '').trim();
+           const dNorm = (typeof normalizeRadarName_ === 'function') ? normalizeRadarName_(dName) : dName;
+           if (!resolveActiveFlag(dStatusMap, dName, dNorm)) {
+               return { hasConflict: true, message: `คนขับ ${dName} ปิดสถานะพักงานอยู่ในระบบ` };
+           }
            let avail = checkDriverAvailability(d, sDate, sTime, eDate, eTime);
            if (avail.conflict) return { hasConflict: true, message: `คนขับ ${d} ไม่พร้อมใช้งาน: ${avail.reason}` };
         }
     }
     if (checkVehicles && checkVehicles.length > 0) {
+        const vStatusMap = hasSettingReader ? parseBoolMap_(readSettingKV_('VehicleAvailability').val) : null;
         for (let v of checkVehicles) {
+           const vPlate = String(v || '').trim();
+           const vNorm = (typeof normalizeRadarPlate_ === 'function') ? normalizeRadarPlate_(vPlate) : vPlate;
+           if (!resolveActiveFlag(vStatusMap, vPlate, vNorm)) {
+               return { hasConflict: true, message: `รถ ${vPlate} ปิดสถานะงดใช้/ซ่อมบำรุงอยู่ในระบบ` };
+           }
            let avail = checkVehicleAvailability(v, sDate, sTime, eDate, eTime);
            if (avail.conflict) return { hasConflict: true, message: `รถ ${v} ไม่พร้อมใช้งาน: ${avail.reason}` };
         }
