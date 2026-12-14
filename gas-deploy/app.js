@@ -3366,6 +3366,16 @@ function wireMonthButtons() {
     if (next) next.onclick = () => typeof changeMonth === 'function' && changeMonth(1);
 }
 
+function getSelectedTripType_() {
+  const r = document.querySelector('#trip-type-selector input[name="tripType"]:checked');
+  return r ? String(r.value || 'ไป-กลับ').trim() : 'ไป-กลับ';
+}
+
+function isOneWayTripSelected_() {
+  const t = getSelectedTripType_();
+  return t === 'เฉพาะไปส่ง' || t === 'เฉพาะไปรับ';
+}
+
 function syncReturnDateMin() {
   const startEl = document.getElementById('booking-date');
   const returnEl = document.getElementById('return-date');
@@ -3378,7 +3388,7 @@ function syncReturnDateMin() {
   returnEl.dataset.min = startIso;
 
   const returnIso = String(returnEl.dataset.iso || returnEl.value || '').trim();
-  if (returnIso && returnIso < startIso) {
+  if (isOneWayTripSelected_() || (returnIso && returnIso < startIso)) {
     returnEl.dataset.iso = startIso;
     returnEl.value = startIso;
   }
@@ -3595,7 +3605,7 @@ function validateBookingTime() {
   if (!startDateInput || !endDateInput || !startTimeInput || !endTimeInput) return;
 
   const startDateIso = startDateInput.dataset.iso || startDateInput.value || '';
-  const endDateIso = endDateInput.dataset.iso || endDateInput.value || '';
+  const endDateIso = isOneWayTripSelected_() ? startDateIso : (endDateInput.dataset.iso || endDateInput.value || '');
   const startTimeVal = startTimeInput.value || '';
   const endTimeVal = endTimeInput.value || '';
 
@@ -3651,7 +3661,7 @@ function wireBookingFormSubmit() {
     }
 
     const startDateVal = document.getElementById('booking-date')?.dataset?.iso || document.getElementById('booking-date')?.value || '';
-    const endDateVal   = document.getElementById('return-date')?.dataset?.iso || document.getElementById('return-date')?.value || '';
+    const endDateVal   = isOneWayTripSelected_() ? startDateVal : (document.getElementById('return-date')?.dataset?.iso || document.getElementById('return-date')?.value || '');
     const startTimeVal = document.getElementById('booking-start')?.value || '';
     const endTimeVal   = document.getElementById('booking-end')?.value || '';
 
@@ -4891,9 +4901,8 @@ function prepareBookingPayload(form) {
     return el.dataset.iso || el.value.trim();
   };
   payload.startDate = toISODate('booking-date');
-  const checkedTripRadio = document.querySelector('#trip-type-selector input[name="tripType"]:checked');
-  payload.tripType = checkedTripRadio ? String(checkedTripRadio.value || 'ไป-กลับ').trim() : 'ไป-กลับ';
-  payload.endDate   = (payload.tripType === 'เฉพาะไปส่ง' || payload.tripType === 'เฉพาะไปรับ')
+  payload.tripType = getSelectedTripType_();
+  payload.endDate   = isOneWayTripSelected_()
     ? payload.startDate
     : (toISODate('return-date') || payload.startDate);
 
@@ -5429,7 +5438,7 @@ async function loadAvailableVehicles(force, options) {
   };
 
   const dateISO = getISO(document.getElementById("booking-date"));
-  const endDateISO = getISO(document.getElementById("return-date")) || dateISO;
+  const endDateISO = isOneWayTripSelected_() ? dateISO : (getISO(document.getElementById("return-date")) || dateISO);
   const startTime = parse24(document.getElementById("booking-start")?.value);
   const endTime = parse24(document.getElementById("booking-end")?.value);
 
