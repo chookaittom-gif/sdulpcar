@@ -2172,7 +2172,7 @@ async function submitBooking(event) {
     }
 
     if (res.needsAdminReview) {
-      showToast(`📩 ส่งคำขอสำเร็จ! ID: ${res.id} (สถานะ: รอแอดมินพิจารณา)`, 'warning');
+      showToast(`📩 ส่งคำขอรอพิจารณาแล้ว (ID: ${res.id}) — รอแอดมินตรวจสอบและจัดสรรรถ`, 'warning');
     } else {
       showToast(`🎉 จองสำเร็จ! ID: ${res.id}`, 'success');
     }
@@ -5125,6 +5125,12 @@ function showBookingForm(initialData) {
         if (form) form.reset();
         selectedVehicles = [];
         renderSelectedVehicleTags();
+        const submitBtn = document.querySelector('button[form="booking-form"]');
+        if (submitBtn) {
+          submitBtn.classList.remove('btn-review-pending');
+          submitBtn.textContent = 'ยืนยันการจอง';
+          submitBtn.dataset.originalText = 'ยืนยันการจอง';
+        }
          }
 
     function getVehicleCountEl_() {
@@ -5364,7 +5370,7 @@ function clampVehicleCountNow(reason, opts) {
       const reasons = [];
       if (vehicleShortage) reasons.push(`รถว่าง ${maxRealAvail} คัน (ขอ ${currentVal} คัน)`);
       if (driverShortage) reasons.push(`คนขับว่าง ${availData.availableDrivers} คน`);
-      hint.innerHTML = `<div class="vb-review-banner">⚠️ ช่วงเวลานี้คิวไม่ว่าง (${reasons.join(' · ')})<small>สามารถกดยืนยันการจองได้ ระบบจะบันทึกเป็นสถานะ "รอแอดมินพิจารณา"</small></div>`;
+      hint.innerHTML = `<div class="vb-review-banner">⚠️ ช่วงเวลานี้คิวไม่ว่าง (${reasons.join(' · ')})<small>ส่งคำขอได้ แต่ยังไม่รับประกันว่าจะได้รถ (ขึ้นอยู่กับแอดมินพิจารณาจัดสรร)</small></div>`;
       el.style.borderColor = "#f59e0b";
       el.style.backgroundColor = "#fffbeb";
       el.dataset.invalid = "false";
@@ -5376,6 +5382,14 @@ function clampVehicleCountNow(reason, opts) {
       el.dataset.invalid = "false";
       if (submitBtn) submitBtn.disabled = false;
     }
+  }
+
+  if (submitBtn) {
+    const isReviewBtn = !exceedsHardCap && needsAdminReview;
+    submitBtn.classList.toggle('btn-review-pending', isReviewBtn);
+    const label = isReviewBtn ? 'ส่งคำขอรอพิจารณา' : 'ยืนยันการจอง';
+    submitBtn.textContent = label;
+    submitBtn.dataset.originalText = label;
   }
 
   console.log(`🧷 [Berry Validator] Req=${currentVal} | MaxAvail=${maxRealAvail} | Review=${needsAdminReview} | Reason=${reason || '-'}`);
