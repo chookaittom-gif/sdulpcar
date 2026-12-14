@@ -6365,7 +6365,7 @@ function renderActivityDetailsContent(b) {
           </div>
         </div>
 
-        ${(b.reviewFlag && String(b.reviewFlag).trim()) ? `
+        ${(statusKey === 'pending' && b.reviewFlag && String(b.reviewFlag).trim()) ? `
         <div class="vb-review-banner" style="margin:4px 8px 0;">
           ⚠️ ${escapeHtml(String(b.reviewFlag).trim())}
         </div>` : ''}
@@ -7553,7 +7553,7 @@ window.openAssignmentModal = async function (bookingId) {
             <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:6px;">
               <span class="booking-badge-trip">🧭 ${safeEscape(String(b.tripType || 'ไป-กลับ').trim() || 'ไป-กลับ')}</span>
             </div>
-            ${(b.reviewFlag && String(b.reviewFlag).trim()) ? `<div class="vb-review-banner" style="margin-top:8px;">⚠️ ${safeEscape(String(b.reviewFlag).trim())}</div>` : ''}
+            ${((typeof normalizeClientStatus === 'function' ? normalizeClientStatus(b.status || 'pending') : String(b.status || 'pending').toLowerCase().trim()) === 'pending' && b.reviewFlag && String(b.reviewFlag).trim()) ? `<div class="vb-review-banner" style="margin-top:8px;">⚠️ ${safeEscape(String(b.reviewFlag).trim())}</div>` : ''}
           </div>
 
           <div class="info-item" style="margin-bottom: 12px;">
