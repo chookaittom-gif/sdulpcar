@@ -40,7 +40,9 @@ const COLMAP = {
   fileUrl:     ['File', 'ไฟล์แนบ'],
   reason:      ['Reason', 'หมายเหตุ'],
   cancelReason:['CancelReason', 'เหตุผลยกเลิก'],
-  vehicleCount:['จำนวนรถที่ต้องการ', 'Vehicle Count', 'จำนวนคัน']
+  vehicleCount:['จำนวนรถที่ต้องการ', 'Vehicle Count', 'จำนวนคัน'],
+  tripType:    ['รูปแบบการเดินทาง', 'tripType', 'ประเภทการเดินทาง'],
+  reviewFlag:  ['สถานะพิจารณา', 'reviewFlag', 'adminReview']
 };
 
 const VB_CFG = {
@@ -549,6 +551,9 @@ function getMainData_(options) {
         
         destination: String(row[idx.destination]||'').trim(),
         carType: String(row[idx.carType]||'').trim(),
+        vehicleCount: String((idx.vehicleCount >= 0 ? row[idx.vehicleCount] : '') || '1').trim(),
+        tripType: String((idx.tripType >= 0 ? row[idx.tripType] : '') || 'ไป-กลับ').trim() || 'ไป-กลับ',
+        reviewFlag: String((idx.reviewFlag >= 0 ? row[idx.reviewFlag] : '') || '').trim(),
         
         startDate: startISO,
         startTime: parseTimeSafe_(row[idx.startTime]),
@@ -1010,7 +1015,19 @@ function createBookingAndBroadcast(payload) {
 
     const headers = _sheetApiGetValues_(sh, 1, 1, 1, sh.getLastColumn(), 'createBookingAndBroadcast headers')[0]
       .map(h => String(h || '').trim());
-    const idx = headerIndex_(headers);
+    let idx = headerIndex_(headers);
+
+    // Append missing schema columns safely under lock (non-destructive)
+    const missingExtraCols = [];
+    if (idx.tripType === undefined || idx.tripType === -1) missingExtraCols.push('รูปแบบการเดินทาง');
+    if (idx.reviewFlag === undefined || idx.reviewFlag === -1) missingExtraCols.push('สถานะพิจารณา');
+    if (missingExtraCols.length > 0) {
+      const startCol = headers.length + 1;
+      sh.getRange(1, startCol, 1, missingExtraCols.length).setValues([missingExtraCols]);
+      missingExtraCols.forEach(colName => headers.push(colName));
+      idx = headerIndex_(headers);
+    }
+
     const rowData = new Array(headers.length).fill("");
     const setV = (key, val) => { if (idx[key] !== undefined && idx[key] !== -1) rowData[idx[key]] = val; };
 
@@ -1018,7 +1035,10 @@ function createBookingAndBroadcast(payload) {
     let workType = rawWorkType === 'อื่นๆ' ? customWorkType : rawWorkType;
     let workName = String(payload.workName || payload.projectName || "").trim();
 
-    const requestedCount = parseInt(payload.vehicleCount, 10) || 1;
+    const rawTripType = String(payload.tripType || '').trim();
+    const tripType = (rawTripType === 'เฉพาะไปส่ง' || rawTripType === 'เฉพาะไปรับ') ? rawTripType : 'ไป-กลับ';
+
+    const requestedCount = Math.min(5, Math.max(1, parseInt(payload.vehicleCount, 10) || 1));
     const requestedTypesRaw = String(payload.carType || '')
       .split(',')
       .map(t => String(t || '').trim().toLowerCase())
@@ -1034,6 +1054,7 @@ function createBookingAndBroadcast(payload) {
       carTypes: requestedTypesRaw
     });
 
+    let reviewFlag = '';
     if (availabilityCheck.ok) {
       const matchingVehicles = (wantsVan || wantsTruck)
         ? availabilityCheck.vehicles.filter(v => {
@@ -1044,14 +1065,19 @@ function createBookingAndBroadcast(payload) {
           })
         : availabilityCheck.vehicles;
       const availableCount = matchingVehicles.filter(v => v.available).length;
-      const maxAllowed = Math.min(5, availableCount);
-      if (requestedCount > maxAllowed) {
-        try { cache.remove(signature); } catch (_) {}
-        return {
-          ok: false,
-          code: 'VEHICLE_CONFLICT',
-          error: `ขออภัยค่ะ รถประเภทที่เลือกว่างไม่พอ (ขณะนี้เหลือว่าง ${maxAllowed} คัน แต่พี่ขอมา ${requestedCount} คัน) รบกวนปรับจำนวนหรือช่วงเวลาใหม่นะคะ`
-        };
+      const totalMatchingCount = matchingVehicles.length;
+      const availDrivers = typeof availabilityCheck.availableDriverCount === 'number' ? availabilityCheck.availableDriverCount : null;
+      const totalActiveDrivers = typeof availabilityCheck.totalActiveDriverCount === 'number' ? availabilityCheck.totalActiveDriverCount : 0;
+
+      const reviewReasons = [];
+      if (requestedCount > availableCount) {
+        reviewReasons.push(`รถว่าง ${availableCount}/${totalMatchingCount} คัน`);
+      }
+      if (availDrivers !== null && totalActiveDrivers > 0 && availDrivers < requestedCount) {
+        reviewReasons.push(`คนขับว่าง ${availDrivers} คน`);
+      }
+      if (reviewReasons.length > 0) {
+        reviewFlag = `รอแอดมินพิจารณา (${reviewReasons.join(', ')})`;
       }
     }
 
@@ -1108,6 +1134,8 @@ function createBookingAndBroadcast(payload) {
 
     setV('fileUrl', payload.fileUrl || payload.file || "");
     setV('reason', payload.reason || "");
+    setV('tripType', tripType);
+    setV('reviewFlag', reviewFlag);
 
     const r = _sheetApiAppendRow_(sh, rowData, { label: 'createBookingAndBroadcast append' });
     try { clearInitialCache_(); } catch (e) {}
@@ -1131,6 +1159,8 @@ function createBookingAndBroadcast(payload) {
         status: 'pending',
         vehicleCount: requestedCount,
         carType: typeLabel,
+        tripType: tripType,
+        reviewFlag: reviewFlag,
         startDate: sDateObj,
         endDate: eDateObj,
         fileUrl: payload.fileUrl || payload.file || "" 
@@ -1138,7 +1168,16 @@ function createBookingAndBroadcast(payload) {
       sendTelegramNotify(notifyPayload, payload.testMode === true);
     }
 
-    return { ok: true, id: bookingId, message: "บันทึกข้อมูลการจองสำเร็จแล้วค่ะ 🎉" };
+    return {
+      ok: true,
+      id: bookingId,
+      tripType: tripType,
+      reviewFlag: reviewFlag,
+      needsAdminReview: !!reviewFlag,
+      message: reviewFlag
+        ? "ส่งคำขอจองสำเร็จแล้ว (สถานะ: รอแอดมินพิจารณา) ⏳"
+        : "บันทึกข้อมูลการจองสำเร็จแล้วค่ะ 🎉"
+    };
 
   } catch (e) {
     Logger.log("Create Error: " + e.stack);
@@ -2480,6 +2519,8 @@ function buildBookingStatusMessage(rowObj, statusKey, reasonFromPayload) {
     : rawCarType;
   carType = escapeHtml(cleanText(carType, 'ไม่ระบุ'));
   var vCount = escapeHtml(cleanText(getV(['จำนวนรถที่ต้องการ', 'vehicleCount', 'carCount']), '1'));
+  var tripTypeText = escapeHtml(cleanText(getV(['รูปแบบการเดินทาง', 'tripType', 'ประเภทการเดินทาง']), 'ไป-กลับ'));
+  var reviewFlagText = escapeHtml(cleanText(getV(['สถานะพิจารณา', 'reviewFlag', 'adminReview']), ''));
   var assignedCount = getAssignedCount_(plate, driver);
   var phoneDisplay = escapeHtml(formatPhoneDisplay_(phone));
 
@@ -2547,6 +2588,7 @@ function buildBookingStatusMessage(rowObj, statusKey, reasonFromPayload) {
   if (workType) lines.push('🎯 ประเภทงาน: ' + workType);
   lines.push('📝 งาน/โครงการ: ' + workName);
   lines.push('📍 สถานที่: ' + place);
+  lines.push('🧭 รูปแบบ: ' + tripTypeText);
   lines.push('');
   lines.push('🕒 เวลาเดินทาง');
   lines = lines.concat(String(timeBlockText || '').split('\n').filter(function(x) { return String(x || '').trim() !== ''; }));
@@ -2579,7 +2621,11 @@ function buildBookingStatusMessage(rowObj, statusKey, reasonFromPayload) {
   lines.push('');
   lines.push('──────────────');
   lines.push('🔖 สถานะ');
-  lines.push(statusMeta.icon + ' ' + statusMeta.text);
+  if (st === 'pending' && reviewFlagText) {
+    lines.push('⚠️ <b>' + reviewFlagText + '</b>');
+  } else {
+    lines.push(statusMeta.icon + ' ' + statusMeta.text);
+  }
 
   var note = '';
   if (st === 'cancelled' || eventKey === 'cancel_booking') {
@@ -2643,7 +2689,9 @@ function rowToBookingObject_(rowData, idx, headers) {
     fileUrl: get('fileUrl') || get('File') || '',
     reason: get('reason') || get('Reason') || '',
     cancelReason: get('cancelReason') || get('CancelReason') || '',
-    status: get('status') || get('สถานะ') || ''
+    status: get('status') || get('สถานะ') || '',
+    tripType: get('tripType') || get('รูปแบบการเดินทาง') || 'ไป-กลับ',
+    reviewFlag: get('reviewFlag') || get('สถานะพิจารณา') || ''
   };
 }
 
@@ -2681,6 +2729,8 @@ function buildBookingObjectFromRow_(headerRow, rowArr) {
   obj.reason     = obj['Reason'];
   obj.cancelReason = obj['CancelReason'];
   obj.status     = obj['สถานะ'];
+  obj.tripType   = obj['รูปแบบการเดินทาง'] || 'ไป-กลับ';
+  obj.reviewFlag = obj['สถานะพิจารณา'] || '';
 
   return obj;
 }
@@ -3974,6 +4024,8 @@ function getById(bookingId) {
       driver: String(rowValues[idx.driver] || '').trim(),
       requestedVehicle: String(rowValues[idx.requestedVehicle] || '').trim(),
       vehicleCount: String(rowValues[idx.vehicleCount] || '1').trim(),
+      tripType: String((idx.tripType >= 0 ? rowValues[idx.tripType] : '') || 'ไป-กลับ').trim() || 'ไป-กลับ',
+      reviewFlag: String((idx.reviewFlag >= 0 ? rowValues[idx.reviewFlag] : '') || '').trim(),
 
       startDate: startISO,
       startTime: parseTimeSafe_(rowValues[idx.startTime]),
@@ -6765,6 +6817,7 @@ function getAvailableVehicles(payload) {
     const busyPlatesMap = {};
     const busySlotsMap = {};
     const busyDriversMap = {};
+    const busyDriverSourceMap = {};
     const actualEndsMap = getActualEndsMap();
     let pendingOverlapCount = 0;
     const pendingOverlapByType = { van: 0, truck: 0, other: 0 };
@@ -6870,7 +6923,10 @@ function getAvailableVehicles(payload) {
             if (dCell) {
               dCell.split(',').forEach(function(d) {
                 const name = normalizeRadarName_(clean(d)) || clean(d);
-                if (name) busyDriversMap[name] = job;
+                if (name) {
+                  busyDriversMap[name] = job;
+                  if (busyDriverSourceMap[name] !== 'availability') busyDriverSourceMap[name] = 'booking';
+                }
               });
             }
           }
@@ -6963,6 +7019,7 @@ function getAvailableVehicles(payload) {
           } else if (resTypeLc === 'driver') {
             const driverKey = normalizeRadarName_(resId) || resId;
             busyDriversMap[driverKey] = reason || 'ลางาน/พักงาน';
+            busyDriverSourceMap[driverKey] = 'availability';
           }
         }
       }
@@ -6989,6 +7046,8 @@ function getAvailableVehicles(payload) {
           type: v.type,
           active: false,
           available: false,
+          canAdminOverride: false,
+          busySource: 'inactive',
           badge: 'งดใช้/ซ่อมบำรุง 🔧'
         };
       }
@@ -7002,12 +7061,16 @@ function getAvailableVehicles(payload) {
             uniqueRanges.push(s.rangeText);
           }
         });
+        const hasAvailBlock = slots.some(function(s) { return s && s.source === 'availability'; })
+          || /ซ่อม|repair|maintenance|งดใช้|ส่งซ่อม/i.test(String(reasonText || ''));
         return {
           plate: p,
           name: v.name,
           type: v.type,
           active: true,
           available: false,
+          canAdminOverride: !hasAvailBlock,
+          busySource: hasAvailBlock ? 'availability' : 'booking',
           badge: formatVehicleUnavailableLabel_(reasonText),
           busyDetail: stripVehicleReasonDriverNotes_(reasonText),
           busyTimeRange: uniqueRanges.join(', '),
@@ -7021,6 +7084,8 @@ function getAvailableVehicles(payload) {
         type: v.type,
         active: true,
         available: true,
+        canAdminOverride: false,
+        busySource: '',
         badge: 'ว่าง',
         busyTimeRange: '',
         busySlots: []
@@ -7033,21 +7098,27 @@ function getAvailableVehicles(payload) {
       const normName = normalizeRadarName_(name) || name;
       const isManualActive = dStatusMap.hasOwnProperty(name) ? dStatusMap[name] : true;
       const busyJob = busyDriversMap[normName] || busyDriversMap[name];
+      const busySource = busyDriverSourceMap[normName] || busyDriverSourceMap[name] || '';
 
       if (!isManualActive) {
         return {
           name: name,
           active: false,
           busyBadge: 'พักงาน',
-          isBusy: false
+          isBusy: false,
+          canAdminOverride: false,
+          busySource: 'inactive'
         };
       }
 
+      const isLeaveOrAvail = busySource === 'availability';
       return {
         name: name,
         active: true,
-        busyBadge: busyJob ? ('ติดงาน: ' + busyJob) : '',
-        isBusy: !!busyJob
+        busyBadge: busyJob ? ((isLeaveOrAvail ? '' : 'ติดงาน: ') + busyJob) : '',
+        isBusy: !!busyJob,
+        canAdminOverride: !!busyJob && !isLeaveOrAvail,
+        busySource: busyJob ? (busySource || 'booking') : ''
       };
     });
 

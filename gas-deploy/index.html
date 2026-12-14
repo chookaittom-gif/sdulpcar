@@ -876,45 +876,76 @@
 
 
                 <div class="form-group full-width">
-                  <label for="booking-destination">สถานที่ปลายทาง *</label>
+                  <label>รูปแบบการเดินทาง *</label>
+                  <div class="trip-type-selector" id="trip-type-selector" role="radiogroup" aria-label="รูปแบบการเดินทาง">
+                    <label class="trip-type-option active">
+                      <input type="radio" name="tripType" value="ไป-กลับ" checked>
+                      <span class="trip-type-icon" aria-hidden="true">🔄</span>
+                      <span class="trip-type-text">ไป-กลับ</span>
+                    </label>
+                    <label class="trip-type-option">
+                      <input type="radio" name="tripType" value="เฉพาะไปส่ง">
+                      <span class="trip-type-icon" aria-hidden="true">➡️</span>
+                      <span class="trip-type-text">เฉพาะไปส่ง</span>
+                    </label>
+                    <label class="trip-type-option">
+                      <input type="radio" name="tripType" value="เฉพาะไปรับ">
+                      <span class="trip-type-icon" aria-hidden="true">⬅️</span>
+                      <span class="trip-type-text">เฉพาะไปรับ</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="form-group full-width">
+                  <label for="booking-destination" id="booking-destination-label">สถานที่ปลายทาง *</label>
                   <input type="text" id="booking-destination" name="destination" required>
                 </div>
 
                 <!-- วันและเวลาเดินทาง (จัดกลุ่มสมมาตร 2x2 พร้อมปุ่มเลือกเวลาด่วน) -->
-                <div class="form-group full-width booking-datetime-card">
-                  <div class="booking-datetime-grid">
+                <div class="form-group full-width booking-datetime-card" id="booking-datetime-card">
+                  <div class="booking-datetime-grid" id="booking-datetime-grid">
                     <!-- ขาไป -->
                     <div class="dt-subgroup">
                       <div class="dt-field">
-                        <label for="booking-date">วันที่ไป *</label>
+                        <label for="booking-date" id="booking-date-label">วันที่ไป *</label>
                         <input type="text" id="booking-date" name="startDate" placeholder="dd/mm/yyyy" required autocomplete="off">
                       </div>
                       <div class="dt-field">
-                        <label for="booking-start">เวลาไป * <span class="label-hint">(เช่น 08:30)</span></label>
+                        <label for="booking-start" id="booking-start-label">เวลาไป * <span class="label-hint">(เช่น 08:30)</span></label>
                         <input type="time" id="booking-start" name="startTime" required>
                       </div>
                     </div>
 
                     <!-- ขากลับ -->
-                    <div class="dt-subgroup">
-                      <div class="dt-field">
+                    <div class="dt-subgroup" id="return-dt-subgroup">
+                      <div class="dt-field" id="return-date-field">
                         <label for="return-date">วันที่กลับ *</label>
                         <input type="text" id="return-date" name="endDate" placeholder="dd/mm/yyyy" required autocomplete="off">
                       </div>
                       <div class="dt-field">
-                        <label for="booking-end">เวลากลับ * <span class="label-hint">(เช่น 16:30)</span></label>
+                        <label for="booking-end" id="booking-end-label">เวลากลับ * <span class="label-hint">(เช่น 16:30)</span></label>
                         <input type="time" id="booking-end" name="endTime" required>
                       </div>
                     </div>
                   </div>
 
-                  <!-- ปุ่มเลือกเวลาด่วน (Quick Presets) -->
+                  <!-- ปุ่มเลือกเวลาด่วน (Quick Presets - โหมดไป-กลับ) -->
                   <div class="booking-quick-time-wrapper" id="booking-quick-time-wrapper">
                     <span class="quick-time-title">⚡ เลือกช่วงเวลาด่วน:</span>
                     <div class="quick-time-grid">
                       <button type="button" class="btn-quick-time" data-booking-time="morning">ช่วงเช้า (08:30 - 12:00)</button>
                       <button type="button" class="btn-quick-time" data-booking-time="afternoon">ช่วงบ่าย (13:00 - 16:30)</button>
                       <button type="button" class="btn-quick-time" data-booking-time="allday">เต็มวัน (08:30 - 16:30)</button>
+                    </div>
+                  </div>
+
+                  <!-- ปุ่มลัดระยะเวลา (โหมดเฉพาะไปส่ง / เฉพาะไปรับ) -->
+                  <div class="booking-quick-time-wrapper hidden" id="booking-oneway-duration-wrapper">
+                    <span class="quick-time-title">⏱️ ระยะเวลาเดินทางโดยประมาณ (นับจากเวลาเริ่ม):</span>
+                    <div class="quick-time-grid">
+                      <button type="button" class="btn-quick-time" data-oneway-mins="30">+30 นาที</button>
+                      <button type="button" class="btn-quick-time active" data-oneway-mins="60">+1 ชม.</button>
+                      <button type="button" class="btn-quick-time" data-oneway-mins="120">+2 ชม.</button>
                     </div>
                   </div>
                 </div>

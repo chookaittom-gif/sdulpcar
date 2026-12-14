@@ -6035,4 +6035,123 @@ input.is-invalid {
 }
 
 
+
+/* ===== Trip Type Selector & Admin Review Badges ===== */
+.trip-type-selector {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+}
+.trip-type-option {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #334155;
+  font-weight: 600;
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+  user-select: none;
+  text-align: center;
+  margin: 0;
+}
+.trip-type-option input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+.trip-type-option:hover {
+  border-color: #a5b4fc;
+  background: #f8fafc;
+}
+.trip-type-option.active {
+  border-color: #4f46e5;
+  background: #eef2ff;
+  color: #3730a3;
+  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.14);
+}
+.trip-type-option:focus-within {
+  outline: 2px solid #4f46e5;
+  outline-offset: 2px;
+}
+.booking-datetime-card.one-way-mode .booking-datetime-grid {
+  grid-template-columns: 1fr;
+}
+.booking-datetime-card.one-way-mode #return-dt-subgroup {
+  grid-template-columns: 1fr;
+}
+.vb-review-banner {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fff7ed;
+  border: 1px solid #fdba74;
+  color: #9a3412;
+  font-size: 13px;
+  line-height: 1.45;
+  font-weight: 600;
+}
+.vb-review-banner small {
+  display: block;
+  font-weight: 400;
+  color: #c2410c;
+  margin-top: 2px;
+}
+.booking-badge-trip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #eef2ff;
+  color: #3730a3;
+  border: 1px solid #c7d2fe;
+  white-space: nowrap;
+}
+.booking-badge-review {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #fff7ed;
+  color: #c2410c;
+  border: 1px solid #fdba74;
+  white-space: nowrap;
+}
+.assignment-vehicle-card.override-allowed {
+  border-color: #f59e0b !important;
+  background: #fffbeb !important;
+}
+.assignment-override-note {
+  margin-top: 4px;
+  font-size: 0.78rem;
+  color: #b45309;
+  font-weight: 600;
+}
+@media (max-width: 520px) {
+  .trip-type-selector {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .trip-type-option {
+    justify-content: flex-start;
+    padding: 10px 14px;
+  }
+}
+
 </style>

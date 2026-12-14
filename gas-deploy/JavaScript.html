@@ -2112,12 +2112,12 @@ async function submitBooking(event) {
     const currentCount = clampVehicleCountNow('submitBooking_Check'); 
     const countEl = getVehicleCountEl();
     
-    // ถ้า Input ถูกมาร์คว่า invalid (สีแดง) ให้หยุดทันที
+    // ถ้า Input เกินโควตาสูงสุด (1-5 คัน) ให้หยุดทันที
     if (countEl && countEl.dataset.invalid === "true") {
        countEl.classList.add('shake');
        setTimeout(() => countEl.classList.remove('shake'), 500);
        countEl.focus();
-       throw new Error(`จำนวนรถที่ขอ (${countEl.value} คัน) เกินจำนวนรถว่างค่ะ`);
+       throw new Error(`กรุณาระบุจำนวนรถที่ต้องการระหว่าง 1 - 5 คันค่ะ`);
     }
 
     const payload = prepareBookingPayload(form);
@@ -2172,7 +2172,11 @@ async function submitBooking(event) {
       throw new Error(errMsg);
     }
 
-    showToast(`🎉 จองสำเร็จ! ID: ${res.id}`, 'success');
+    if (res.needsAdminReview) {
+      showToast(`📩 ส่งคำขอสำเร็จ! ID: ${res.id} (สถานะ: รอแอดมินพิจารณา)`, 'warning');
+    } else {
+      showToast(`🎉 จองสำเร็จ! ID: ${res.id}`, 'success');
+    }
     closeBookingForm();
 
     // Keep: Refresh views
@@ -4691,6 +4695,18 @@ function createBookingItem(booking) {
             reason: booking?.reason || booking?.note || ''
         }).replace(/"/g, '&quot;')}, event)`;
 
+    const tripType = String(booking?.tripType || '').trim();
+    const tripBadgeHtml = (tripType === 'เฉพาะไปส่ง')
+        ? `<span class="booking-badge-trip">➡️ เฉพาะไปส่ง</span>`
+        : (tripType === 'เฉพาะไปรับ' ? `<span class="booking-badge-trip">⬅️ เฉพาะไปรับ</span>` : '');
+    const reviewFlag = String(booking?.reviewFlag || '').trim();
+    const reviewBadgeHtml = (statusClass === 'pending' && reviewFlag)
+        ? `<span class="booking-badge-review" title="${escapeHtml(reviewFlag)}">⚠️ รอแอดมินพิจารณา</span>`
+        : '';
+    const extraBadgesHtml = (tripBadgeHtml || reviewBadgeHtml)
+        ? `<div style="display:flex; flex-wrap:wrap; gap:4px; margin-bottom:5px;">${tripBadgeHtml}${reviewBadgeHtml}</div>`
+        : '';
+
     return `
         <div class="booking-item"
              onclick="${clickAction}"
@@ -4700,6 +4716,7 @@ function createBookingItem(booking) {
                 <span class="status-badge ${statusClass}" style="font-size:0.75rem;">${escapeHtml(statusText)}</span>
             </div>
             <div class="booking-item-body">
+                ${extraBadgesHtml}
                 ${projectHtml}
                 <div class="booking-info" style="font-size:0.85rem; color:#475569; display:flex; flex-direction:column; gap:2px;">
                     <div>🕒 <span style="font-weight:600;">${escapeHtml(startTime)} - ${escapeHtml(endTime)}</span></div>
@@ -4875,7 +4892,11 @@ function prepareBookingPayload(form) {
     return el.dataset.iso || el.value.trim();
   };
   payload.startDate = toISODate('booking-date');
-  payload.endDate   = toISODate('return-date') || payload.startDate;
+  const checkedTripRadio = document.querySelector('#trip-type-selector input[name="tripType"]:checked');
+  payload.tripType = checkedTripRadio ? String(checkedTripRadio.value || 'ไป-กลับ').trim() : 'ไป-กลับ';
+  payload.endDate   = (payload.tripType === 'เฉพาะไปส่ง' || payload.tripType === 'เฉพาะไปรับ')
+    ? payload.startDate
+    : (toISODate('return-date') || payload.startDate);
 
   // 6. Car Type
   const typesChecked = Array.from(document.querySelectorAll('input[name="carTypeSelect"]:checked')).map(el => el.value);
@@ -5061,9 +5082,12 @@ function showBookingForm(initialData) {
     }
   }
 
-  // 4. ⭐ [จุดสำคัญ] สั่งระบบวันที่ทำงาน
+  // 4. ⭐ [จุดสำคัญ] สั่งระบบวันที่และรูปแบบการเดินทางทำงาน
   if (typeof setupDateInputs === 'function') {
     setupDateInputs();
+  }
+  if (typeof setupTripTypeControls === 'function') {
+    setupTripTypeControls((initialData && initialData.tripType) ? initialData.tripType : 'ไป-กลับ');
   }
 
   // 5. ✅ จัดการรูปแบบเวลา
@@ -5171,82 +5195,199 @@ function getVehicleCountEl() {
   );
 }
 
+function setupTripTypeControls(initialTripType) {
+  const selector = document.getElementById('trip-type-selector');
+  if (!selector) return;
+
+  const dtCard = document.getElementById('booking-datetime-card');
+  const returnDateField = document.getElementById('return-date-field');
+  const bookingDateEl = document.getElementById('booking-date');
+  const returnDateEl = document.getElementById('return-date');
+  const startTimeEl = document.getElementById('booking-start');
+  const endTimeEl = document.getElementById('booking-end');
+  const dateLabel = document.getElementById('booking-date-label');
+  const startLabel = document.getElementById('booking-start-label');
+  const endLabel = document.getElementById('booking-end-label');
+  const destLabel = document.getElementById('booking-destination-label');
+  const destInput = document.getElementById('booking-destination');
+  const roundTripQuickWrap = document.getElementById('booking-quick-time-wrapper');
+  const oneWayQuickWrap = document.getElementById('booking-oneway-duration-wrapper');
+
+  const getCurrentTripType = () => {
+    const r = selector.querySelector('input[name="tripType"]:checked');
+    return r ? String(r.value || 'ไป-กลับ').trim() : 'ไป-กลับ';
+  };
+  const isOneWay = (t) => t === 'เฉพาะไปส่ง' || t === 'เฉพาะไปรับ';
+
+  const syncReturnDateToStart = () => {
+    if (!bookingDateEl || !returnDateEl || !isOneWay(getCurrentTripType())) return;
+    returnDateEl.value = bookingDateEl.value || '';
+    if (bookingDateEl.dataset.iso) returnDateEl.dataset.iso = bookingDateEl.dataset.iso;
+    else delete returnDateEl.dataset.iso;
+  };
+
+  const addMinutesToTime = (hhmm, minsToAdd) => {
+    const m = String(hhmm || '').trim().match(/^(\d{1,2}):(\d{2})/);
+    if (!m) return '';
+    const total = Math.min(23 * 60 + 59, Number(m[1]) * 60 + Number(m[2]) + Number(minsToAdd || 60));
+    return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+  };
+
+  const applyOneWayDuration = (mins, triggerReload) => {
+    if (!startTimeEl || !endTimeEl) return;
+    if (oneWayQuickWrap) {
+      oneWayQuickWrap.querySelectorAll('[data-oneway-mins]').forEach(btn => {
+        btn.classList.toggle('active', Number(btn.dataset.onewayMins) === Number(mins));
+      });
+    }
+    if (!startTimeEl.value) return;
+    const computed = addMinutesToTime(startTimeEl.value, mins);
+    if (computed) {
+      endTimeEl.value = computed;
+      endTimeEl.dataset.manualEdit = 'false';
+      if (triggerReload && typeof loadAvailableVehicles === 'function') loadAvailableVehicles(false);
+    }
+  };
+
+  const applyTripTypeUI = (tripType, triggerReload) => {
+    const oneWay = isOneWay(tripType);
+    selector.querySelectorAll('.trip-type-option').forEach(opt => {
+      const radio = opt.querySelector('input[name="tripType"]');
+      const active = !!(radio && radio.value === tripType);
+      if (radio) radio.checked = active;
+      opt.classList.toggle('active', active);
+    });
+
+    if (dtCard) dtCard.classList.toggle('one-way-mode', oneWay);
+    if (returnDateField) returnDateField.classList.toggle('hidden', oneWay);
+    if (returnDateEl) returnDateEl.required = !oneWay;
+    if (roundTripQuickWrap) roundTripQuickWrap.classList.toggle('hidden', oneWay);
+    if (oneWayQuickWrap) oneWayQuickWrap.classList.toggle('hidden', !oneWay);
+
+    if (dateLabel) dateLabel.textContent = oneWay ? 'วันที่เดินทาง *' : 'วันที่ไป *';
+    if (startLabel) startLabel.innerHTML = oneWay
+      ? 'เวลาเริ่ม * <span class="label-hint">(เช่น 09:00)</span>'
+      : 'เวลาไป * <span class="label-hint">(เช่น 08:30)</span>';
+    if (endLabel) endLabel.innerHTML = oneWay
+      ? 'เวลาสิ้นสุด * <span class="label-hint">(โดยประมาณ)</span>'
+      : 'เวลากลับ * <span class="label-hint">(เช่น 16:30)</span>';
+    if (destLabel) {
+      destLabel.textContent = tripType === 'เฉพาะไปส่ง'
+        ? 'สถานที่ไปส่ง *'
+        : (tripType === 'เฉพาะไปรับ' ? 'สถานที่ไปรับ *' : 'สถานที่ปลายทาง *');
+    }
+    if (destInput) {
+      destInput.placeholder = tripType === 'เฉพาะไปส่ง'
+        ? 'ระบุสถานที่ปลายทางที่ให้ไปส่ง'
+        : (tripType === 'เฉพาะไปรับ' ? 'ระบุสถานที่จุดนัดรับ' : '');
+    }
+
+    if (oneWay) {
+      syncReturnDateToStart();
+      if (startTimeEl && startTimeEl.value && endTimeEl && (!endTimeEl.value || endTimeEl.dataset.manualEdit !== 'true')) {
+        const activeBtn = oneWayQuickWrap ? oneWayQuickWrap.querySelector('[data-oneway-mins].active') : null;
+        applyOneWayDuration(activeBtn ? Number(activeBtn.dataset.onewayMins) : 60, false);
+      }
+    }
+    if (triggerReload && typeof loadAvailableVehicles === 'function') loadAvailableVehicles(false);
+  };
+
+  if (!selector.dataset.wired) {
+    selector.dataset.wired = 'true';
+    selector.addEventListener('change', (e) => {
+      if (e.target && e.target.name === 'tripType') {
+        applyTripTypeUI(String(e.target.value || 'ไป-กลับ').trim(), true);
+      }
+    });
+    if (bookingDateEl) {
+      bookingDateEl.addEventListener('change', syncReturnDateToStart);
+      bookingDateEl.addEventListener('input', syncReturnDateToStart);
+    }
+    if (startTimeEl) {
+      startTimeEl.addEventListener('change', () => {
+        if (!isOneWay(getCurrentTripType())) return;
+        if (endTimeEl && endTimeEl.dataset.manualEdit === 'true' && endTimeEl.value > startTimeEl.value) return;
+        const activeBtn = oneWayQuickWrap ? oneWayQuickWrap.querySelector('[data-oneway-mins].active') : null;
+        applyOneWayDuration(activeBtn ? Number(activeBtn.dataset.onewayMins) : 60, true);
+      });
+    }
+    if (endTimeEl) endTimeEl.addEventListener('input', () => { endTimeEl.dataset.manualEdit = 'true'; });
+    if (oneWayQuickWrap) {
+      oneWayQuickWrap.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-oneway-mins]');
+        if (btn) applyOneWayDuration(Number(btn.dataset.onewayMins || 60), true);
+      });
+    }
+  }
+
+  if (endTimeEl) endTimeEl.dataset.manualEdit = 'false';
+  const normalizedInit = (initialTripType === 'เฉพาะไปส่ง' || initialTripType === 'เฉพาะไปรับ') ? initialTripType : 'ไป-กลับ';
+  applyTripTypeUI(normalizedInit, false);
+}
+
 function clampVehicleCountNow(reason, opts) {
   const el = getVehicleCountEl();
   if (!el) return 1;
 
-  // CHANGE: Fix Max to 5 (Requirement)
   el.max = "5";
   el.min = "1";
 
-  const selected = getSelectedCarTypes(); 
-  const availData = window.__VB_AVAIL || { van: 0, truck: 0 };
-  
-  const QUOTA_VAN = 4;
-  const QUOTA_TRUCK = 1;
+  const selected = getSelectedCarTypes();
+  const availData = window.__VB_AVAIL || { van: 0, truck: 0, availableDrivers: null, totalActiveDrivers: 0 };
   const HARD_CAP = 5;
+  const allowedVan = Math.min(availData.van, 4);
+  const allowedTruck = Math.min(availData.truck, 1);
 
-  // Calculate Real Availability based on Selection
-  const allowedVan = Math.min(availData.van, QUOTA_VAN);
-  const allowedTruck = Math.min(availData.truck, QUOTA_TRUCK);
-
-  let maxRealAvail = 0;
   const hasVan = selected.includes('van');
   const hasTruck = selected.includes('truck');
+  const maxRealAvail = (hasVan && hasTruck)
+    ? Math.min(HARD_CAP, allowedVan + allowedTruck)
+    : (hasVan ? allowedVan : (hasTruck ? allowedTruck : Math.min(HARD_CAP, allowedVan + allowedTruck)));
 
-  if (hasVan && hasTruck) {
-    maxRealAvail = Math.min(HARD_CAP, allowedVan + allowedTruck);
-  } else if (hasVan) {
-    maxRealAvail = allowedVan;
-  } else if (hasTruck) {
-    maxRealAvail = allowedTruck;
-  } else {
-    // If nothing selected, show total potential but warn user to select type
-    maxRealAvail = Math.min(HARD_CAP, allowedVan + allowedTruck); 
-  }
-
-  // Current Input Value
   let currentVal = parseInt(el.value, 10);
   if (isNaN(currentVal) || currentVal < 1) currentVal = 1;
+  const exceedsHardCap = currentVal > HARD_CAP;
 
-  // CHANGE: UX Feedback instead of forcing value change
+  const vehicleShortage = selected.length > 0 && currentVal > maxRealAvail;
+  const driverShortage = typeof availData.availableDrivers === 'number'
+    && Number(availData.totalActiveDrivers || 0) > 0
+    && availData.availableDrivers < currentVal;
+  const needsAdminReview = selected.length > 0 && (vehicleShortage || driverShortage);
+
   const hint = document.getElementById('carAvailabilityMsg');
   const submitBtn = document.querySelector('button[form="booking-form"]') || document.getElementById('new-booking-btn');
 
   if (hint) {
-    if (selected.length === 0) {
-       hint.innerHTML = `<span style="color:#64748b;">⏳ กรุณาเลือกประเภทรถด้านล่าง เพื่อตรวจสอบรถว่าง...</span>`;
-       el.style.borderColor = "";
-       el.style.backgroundColor = "";
-       el.dataset.invalid = "false";
-       if (submitBtn) submitBtn.disabled = false;
-    } else if (currentVal > maxRealAvail) {
-       // ERROR STATE
-       hint.innerHTML = `
-        <div style="color: #dc2626; font-weight: 800; font-size: 13px; background:#fef2f2; padding:4px 8px; border-radius:6px; border:1px solid #fecaca;">
-          ⚠️ คุณขอ ${currentVal} คัน แต่รถว่าง ${maxRealAvail} คัน 
-          <span style="display:block; font-weight:400; font-size:11px; margin-top:2px;">
-            (กรุณาลดจำนวน หรือเปลี่ยนช่วงเวลา)
-          </span>
-        </div>`;
-        el.style.borderColor = "#dc2626";
-        el.style.backgroundColor = "#fff1f2";
-        // Block submit via global flag or attribute
-        el.dataset.invalid = "true";
+    if (exceedsHardCap) {
+      hint.innerHTML = `<div style="color:#dc2626; font-weight:800; font-size:13px; background:#fef2f2; padding:6px 10px; border-radius:8px; border:1px solid #fecaca;">⚠️ ระบุจำนวนรถได้สูงสุด ${HARD_CAP} คันต่อคำขอค่ะ</div>`;
+      el.style.borderColor = "#dc2626";
+      el.style.backgroundColor = "#fff1f2";
+      el.dataset.invalid = "true";
+    } else if (selected.length === 0) {
+      hint.innerHTML = `<span style="color:#64748b;">⏳ กรุณาเลือกประเภทรถด้านล่าง เพื่อตรวจสอบรถว่าง...</span>`;
+      el.style.borderColor = "";
+      el.style.backgroundColor = "";
+      el.dataset.invalid = "false";
+      if (submitBtn) submitBtn.disabled = false;
+    } else if (needsAdminReview) {
+      const reasons = [];
+      if (vehicleShortage) reasons.push(`รถว่าง ${maxRealAvail} คัน (ขอ ${currentVal} คัน)`);
+      if (driverShortage) reasons.push(`คนขับว่าง ${availData.availableDrivers} คน`);
+      hint.innerHTML = `<div class="vb-review-banner">⚠️ ช่วงเวลานี้คิวไม่ว่าง (${reasons.join(' · ')})<small>สามารถกดยืนยันการจองได้ ระบบจะบันทึกเป็นสถานะ "รอแอดมินพิจารณา"</small></div>`;
+      el.style.borderColor = "#f59e0b";
+      el.style.backgroundColor = "#fffbeb";
+      el.dataset.invalid = "false";
+      if (submitBtn) submitBtn.disabled = false;
     } else {
-       // SUCCESS STATE
-       hint.innerHTML = `
-        <div style="color: #16a34a; font-weight: 800; font-size: 13px;">
-          ✅ รถว่างตามประเภทที่เลือก: ${maxRealAvail} คัน
-        </div>`;
-        el.style.borderColor = "#10b981";
-        el.style.backgroundColor = "#fff";
-        el.dataset.invalid = "false";
-        if(submitBtn) submitBtn.disabled = false;
+      hint.innerHTML = `<div style="color:#16a34a; font-weight:800; font-size:13px;">✅ รถว่างตามประเภทที่เลือก: ${maxRealAvail} คัน</div>`;
+      el.style.borderColor = "#10b981";
+      el.style.backgroundColor = "#fff";
+      el.dataset.invalid = "false";
+      if (submitBtn) submitBtn.disabled = false;
     }
   }
 
-  console.log(`🧷 [Berry Validator] Req=${currentVal} | MaxAvail=${maxRealAvail} | Reason=${reason || '-'}`);
+  console.log(`🧷 [Berry Validator] Req=${currentVal} | MaxAvail=${maxRealAvail} | Review=${needsAdminReview} | Reason=${reason || '-'}`);
   return currentVal;
 }
 
@@ -5348,8 +5489,13 @@ async function loadAvailableVehicles(force, options) {
     const totalAvail = vehicles.filter(v => v.available).length;
     const totalCount = vehicles.length;
 
-    // 🍓 เก็บค่าลง Global
-    window.__VB_AVAIL = { van: vanAvail, truck: truckAvail };
+    // 🍓 เก็บค่าลง Global (รวมจำนวนคนขับว่างเพื่อประเมินโหมดรอแอดมินพิจารณา)
+    window.__VB_AVAIL = {
+      van: vanAvail,
+      truck: truckAvail,
+      availableDrivers: typeof res.availableDriverCount === 'number' ? res.availableDriverCount : null,
+      totalActiveDrivers: Number(res.totalActiveDriverCount || 0)
+    };
     window.__VB_CAN_SUBMIT__ = true;
 
     const types = [
@@ -5366,19 +5512,23 @@ async function loadAvailableVehicles(force, options) {
 
     types.forEach(t => {
       const isFull = t.avail === 0;
-      const shouldCheck = !isFull && prevSelectedTypes.has(t.id);
+      const shouldCheck = prevSelectedTypes.has(t.id);
       const selectedStyle = shouldCheck
-        ? 'border-color:#4f46e5; background:#f5f3ff; box-shadow:0 4px 12px rgba(79,70,229,0.15); transform:translateY(-2px);'
-        : 'border-color:#e2e8f0; background:#fff; box-shadow:none; transform:translateY(0);';
+        ? (isFull
+          ? 'border-color:#f59e0b; background:#fffbeb; box-shadow:0 4px 12px rgba(245,158,11,0.18); transform:translateY(-2px);'
+          : 'border-color:#4f46e5; background:#f5f3ff; box-shadow:0 4px 12px rgba(79,70,229,0.15); transform:translateY(-2px);')
+        : (isFull
+          ? 'border-color:#fed7aa; background:#fff7ed; box-shadow:none; transform:translateY(0);'
+          : 'border-color:#e2e8f0; background:#fff; box-shadow:none; transform:translateY(0);');
       html += `
-        <label style="cursor:${isFull ? 'not-allowed' : 'pointer'}; opacity:${isFull ? '0.6' : '1'}; position:relative; min-width:0;">
-          <input type="checkbox" name="carTypeSelect" value="${t.id}" ${isFull ? 'disabled' : ''} ${shouldCheck ? 'checked' : ''}
+        <label style="cursor:pointer; position:relative; min-width:0;">
+          <input type="checkbox" name="carTypeSelect" value="${t.id}" ${shouldCheck ? 'checked' : ''}
                  onchange="handleTypeSelection(this)" style="display:none;">
           <div class="type-card" id="card-${t.id}" style="padding:10px 8px; border:2px solid #e2e8f0; border-radius:12px; text-align:center; transition:all 0.2s ease; display:flex; flex-direction:column; align-items:center; min-height:80px; justify-content:center; ${selectedStyle}">
             <div style="font-size:20px; margin-bottom:2px;">${t.icon}</div>
             <div style="font-weight:800; font-size:13px; color:#1e293b;">${t.name}</div>
-            <div style="font-size:11px; color:${isFull ? '#dc2626' : '#16a34a'}; font-weight:700;">
-              ${isFull ? 'เต็มแล้ว' : `ว่าง ${t.avail} / ${t.total} คัน`}
+            <div style="font-size:11px; color:${isFull ? '#c2410c' : '#16a34a'}; font-weight:700;">
+              ${isFull ? 'เต็มแล้ว · รอแอดมินพิจารณา' : `ว่าง ${t.avail} / ${t.total} คัน`}
             </div>
           </div>
         </label>`;
@@ -6040,7 +6190,10 @@ function renderActivityDetailsContent(b) {
   if (statusKey === 'approved' || statusKey === 'driver_special_approved') {
     badgeHtml = '<span style="background:white; color:#16a34a; padding:4px 12px; border-radius:20px; font-size:0.9rem; display:flex; align-items:center; gap:4px; box-shadow:0 2px 5px rgba(0,0,0,0.1); white-space:nowrap;">✅ อนุมัติ</span>';
   } else if (statusKey === 'pending') {
-    badgeHtml = '<span style="background:white; color:#ca8a04; padding:4px 12px; border-radius:20px; font-size:0.9rem; display:flex; align-items:center; gap:4px; box-shadow:0 2px 5px rgba(0,0,0,0.1); white-space:nowrap;">⏳ รออนุมัติ</span>';
+    const hasReviewFlag = !!(b.reviewFlag && String(b.reviewFlag).trim());
+    badgeHtml = hasReviewFlag
+      ? '<span style="background:#fff7ed; color:#c2410c; border:1px solid #fdba74; padding:4px 12px; border-radius:20px; font-size:0.85rem; font-weight:700; display:flex; align-items:center; gap:4px; box-shadow:0 2px 5px rgba(0,0,0,0.08); white-space:nowrap;">⚠️ รอแอดมินพิจารณา</span>'
+      : '<span style="background:white; color:#ca8a04; padding:4px 12px; border-radius:20px; font-size:0.9rem; display:flex; align-items:center; gap:4px; box-shadow:0 2px 5px rgba(0,0,0,0.1); white-space:nowrap;">⏳ รออนุมัติ</span>';
   } else if (statusKey === 'rejected') {
     badgeHtml = '<span style="background:white; color:#dc2626; padding:4px 12px; border-radius:20px; font-size:0.9rem; display:flex; align-items:center; gap:4px; box-shadow:0 2px 5px rgba(0,0,0,0.1); white-space:nowrap;">❌ ไม่อนุมัติ</span>';
   } else if (statusKey === 'driver_block') {
@@ -6195,6 +6348,18 @@ function renderActivityDetailsContent(b) {
             ${destHtml}
           </div>
         </div>
+
+        <div class="bx-info-row" style="padding:0 8px;">
+          <div class="bx-label" style="margin-bottom:4px; color:#475569; font-weight:700;">🧭 รูปแบบการเดินทาง:</div>
+          <div class="bx-value" style="font-size:0.95rem; font-weight:600; color:#3730a3;">
+            <span class="booking-badge-trip">${escapeHtml(String(b.tripType || 'ไป-กลับ').trim() || 'ไป-กลับ')}</span>
+          </div>
+        </div>
+
+        ${(b.reviewFlag && String(b.reviewFlag).trim()) ? `
+        <div class="vb-review-banner" style="margin:4px 8px 0;">
+          ⚠️ ${escapeHtml(String(b.reviewFlag).trim())}
+        </div>` : ''}
         ` : ''}
       </div>
     </div>
@@ -7376,6 +7541,10 @@ window.openAssignmentModal = async function (bookingId) {
             <span class="info-value" style="display: block; margin-top: 2px;">
               ${safeEscape(fmt(b.startDate))} ${b.startTime} ถึง ${safeEscape(fmt(b.endDate))} ${b.endTime}
             </span>
+            <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:6px;">
+              <span class="booking-badge-trip">🧭 ${safeEscape(String(b.tripType || 'ไป-กลับ').trim() || 'ไป-กลับ')}</span>
+            </div>
+            ${(b.reviewFlag && String(b.reviewFlag).trim()) ? `<div class="vb-review-banner" style="margin-top:8px;">⚠️ ${safeEscape(String(b.reviewFlag).trim())}</div>` : ''}
           </div>
 
           <div class="info-item" style="margin-bottom: 12px;">
@@ -7538,48 +7707,63 @@ window.openAssignmentModal = async function (bookingId) {
         window.__ALL_DRIVERS__ = res.drivers || [];
 
         let availableOpts = `<option value="">-- เลือกพนักงานขับรถ --</option>`;
-        let busyOpts = "";
+        let overrideDriverOpts = "";
+        let blockedDriverOpts = "";
 
         window.__ALL_DRIVERS__.forEach(d => {
-          const isBusy = (d.busyBadge || d.isBusy === true);
+          const isBusy = !!(d.busyBadge || d.isBusy === true);
           const isInactive = (d.active === false);
-          const statusText = isInactive ? '(พักงาน)' : (isBusy ? `(❌ ${d.busyBadge})` : '');
-          const disAttr = (isBusy || isInactive) ? 'disabled="disabled"' : '';
-          const styleText = (isBusy || isInactive) ? 'style="color:#94a3b8;"' : 'style="color:#1e293b;"';
+          const canOverride = !isInactive && isBusy && (d.canAdminOverride === true);
 
-          const optHtml = `<option value="${safeEscape(d.name)}" ${disAttr} ${styleText} data-busy="${(isBusy || isInactive) ? 'true' : 'false'}">${safeEscape(d.name)} ${safeEscape(statusText)}</option>`;
-
-          if (isBusy || isInactive) busyOpts += optHtml;
-          else availableOpts += optHtml;
+          if (canOverride) {
+            overrideDriverOpts += `<option value="${safeEscape(d.name)}" style="color:#b45309; font-weight:600;" data-busy="true" data-override="true">${safeEscape(d.name)} (⚠️ ${safeEscape(d.busyBadge)} · แทรกคิวได้)</option>`;
+          } else if (isBusy || isInactive) {
+            const statusText = isInactive ? '(พักงาน)' : `(❌ ${d.busyBadge})`;
+            blockedDriverOpts += `<option value="${safeEscape(d.name)}" disabled="disabled" style="color:#94a3b8;" data-busy="true" data-override="false">${safeEscape(d.name)} ${safeEscape(statusText)}</option>`;
+          } else {
+            availableOpts += `<option value="${safeEscape(d.name)}" style="color:#1e293b;" data-busy="false" data-override="false">${safeEscape(d.name)}</option>`;
+          }
         });
 
         listEl.innerHTML = (res.vehicles || []).map(v => {
           const isAv = v.available === true;
+          const canOverride = !isAv && v.active !== false && v.canAdminOverride === true;
+          const isSelectable = isAv || canOverride;
           const vType = String(v.type || 'car').toLowerCase();
           const icon = (vType.includes('truck') || vType.includes('บรรทุก')) ? '🚚' : '🚐';
-          const cardBorder = isAv ? '#e2e8f0' : '#fee2e2';
-          const cardBg = isAv ? '#ffffff' : '#fef2f2';
+          const cardBorder = isAv ? '#e2e8f0' : (canOverride ? '#f59e0b' : '#fee2e2');
+          const cardBg = isAv ? '#ffffff' : (canOverride ? '#fffbeb' : '#fef2f2');
+          const badgeColor = isAv ? '#16a34a' : (canOverride ? '#b45309' : '#dc2626');
+          const badgeBg = isAv ? '#dcfce7' : (canOverride ? '#fef3c7' : '#fee2e2');
+          const badgeText = isAv ? '✅ ว่าง' : (canOverride ? '⚠️ ติดคิว · แทรกได้' : '❌ ' + safeEscape(v.badge || ''));
+          const overlapHint = canOverride && (v.busyTimeRange || v.busyDetail)
+            ? `<div class="assignment-override-note">🕒 ซ้อนคิว: ${safeEscape([v.busyTimeRange, v.busyDetail].filter(Boolean).join(' · '))}</div>`
+            : '';
 
           return `
-            <div class="assignment-vehicle-card ${!isAv ? 'disabled' : ''}"
+            <div class="assignment-vehicle-card ${!isSelectable ? 'disabled' : ''} ${canOverride ? 'override-allowed' : ''}"
                  data-plate="${safeEscape(v.plate)}"
                  data-type="${vType}"
+                 data-override="${canOverride ? 'true' : 'false'}"
+                 data-overlap-info="${safeEscape([v.busyTimeRange, v.busyDetail].filter(Boolean).join(' · '))}"
                  style="margin-bottom: 12px; border-radius: 12px; border: 1px solid ${cardBorder}; background: ${cardBg}; transition: all 0.2s ease;">
               <div style="padding: 12px; display: flex; align-items: center; gap: 12px;">
-                <input type="checkbox" class="vc-checkbox" value="${safeEscape(v.plate)}" ${isAv ? '' : 'disabled'} onchange="toggleVehicleCard(this)" style="width: 22px; height: 22px; cursor: pointer;">
-                <div style="font-size: 1.8rem; opacity: ${isAv ? 1 : 0.4};">${icon}</div>
+                <input type="checkbox" class="vc-checkbox" value="${safeEscape(v.plate)}" ${isSelectable ? '' : 'disabled'} onchange="toggleVehicleCard(this)" style="width: 22px; height: 22px; cursor: pointer;">
+                <div style="font-size: 1.8rem; opacity: ${isSelectable ? 1 : 0.4};">${icon}</div>
                 <div style="flex: 1;">
                   <div style="font-weight: 700; font-size: 1rem; color: #1e293b;">
                     ${safeEscape(v.plate)}
-                    <span style="font-size: 0.75rem; float: right; color: ${isAv ? '#16a34a' : '#dc2626'}; font-weight: 600; padding: 2px 6px; background: ${isAv ? '#dcfce7' : '#fee2e2'}; border-radius: 4px;">${isAv ? '✅ ว่าง' : '❌ ' + safeEscape(v.badge || '')}</span>
+                    <span style="font-size: 0.75rem; float: right; color: ${badgeColor}; font-weight: 600; padding: 2px 6px; background: ${badgeBg}; border-radius: 4px;">${badgeText}</span>
                   </div>
-                  <div style="font-size: 0.85rem; color: #64748b; margin-top: 2px; ${!isAv ? 'opacity: 0.6;' : ''}">${safeEscape(v.name || '')}</div>
+                  <div style="font-size: 0.85rem; color: #64748b; margin-top: 2px; ${!isSelectable ? 'opacity: 0.6;' : ''}">${safeEscape(v.name || '')}</div>
+                  ${overlapHint}
                 </div>
               </div>
               <div style="padding: 0 12px 12px 46px;">
                 <select class="vc-driver-select form-control" onchange="onDriverSelectChange(this)" oninput="onDriverSelectChange(this)" disabled style="font-size: 0.9rem; height: 38px; border-radius: 8px; border: 1px solid #cbd5e1;">
                   ${availableOpts}
-                  ${busyOpts ? `<optgroup label="⚠️ พนักงานที่ไม่ว่าง">${busyOpts}</optgroup>` : ''}
+                  ${overrideDriverOpts ? `<optgroup label="⚠️ ติดคิวงานอื่น (จัดแทรกได้)">${overrideDriverOpts}</optgroup>` : ''}
+                  ${blockedDriverOpts ? `<optgroup label="🚫 ลา/พักงาน (เลือกไม่ได้)">${blockedDriverOpts}</optgroup>` : ''}
                 </select>
               </div>
             </div>`;
@@ -7634,10 +7818,10 @@ window.onDriverSelectChange = function (changedSelect) {
       const opt = sel.options[sel.selectedIndex];
       if (!opt) return false;
 
-      const isBusy = !!(opt.dataset && opt.dataset.busy === 'true');
+      const isBusyBlocked = !!(opt.dataset && opt.dataset.busy === 'true' && opt.dataset.override !== 'true');
       const isDisabled = !!opt.disabled;
 
-      if (isBusy || isDisabled) {
+      if (isBusyBlocked || isDisabled) {
         sel.value = "";
         sel.selectedIndex = 0;
 
@@ -7679,17 +7863,15 @@ window.onDriverSelectChange = function (changedSelect) {
 
       const isTakenElsewhere = selectedValues.includes(opt.value) && opt.value !== currentValue;
 
-      // data-busy เป็น true = ห้ามเลือกเสมอ
-      const isBusyFromServer = !!(opt.dataset && opt.dataset.busy === 'true');
+      // data-busy ที่ไม่ใช่ override (เช่น ลา/พักงาน) = ห้ามเลือกเสมอ
+      const isBlockedFromServer = !!(opt.dataset && opt.dataset.busy === 'true' && opt.dataset.override !== 'true');
+      const isOverrideOpt = !!(opt.dataset && opt.dataset.override === 'true');
 
-      // ถ้า opt ถูก disabled มาแล้ว (เช่น inactive) ก็ห้ามปลดกลับ
-      const wasDisabledAlready = !!opt.disabled;
+      // ✅ สรุป: ห้ามเลือกถ้าถูกบล็อกจาก server (ลา/พักงาน) หรือถูกเลือกซ้ำในคันอื่น
+      opt.disabled = isBlockedFromServer || isTakenElsewhere;
 
-      // ✅ สรุป: ห้ามเลือกถ้า busy หรือเลือกซ้ำ หรือเดิมทีถูก disabled
-      opt.disabled = isBusyFromServer || isTakenElsewhere || wasDisabledAlready;
-
-      // คงสไตล์เดิม
-      opt.style.color = opt.disabled ? "#94a3b8" : "#1e293b";
+      // คงสไตล์เดิม (แยกสีคนขับแทรกคิวเป็นสีส้มเข้ม)
+      opt.style.color = opt.disabled ? "#94a3b8" : (isOverrideOpt ? "#b45309" : "#1e293b");
     });
 
     // 4) A11y: select ที่ disabled ห้าม focus ด้วยคีย์บอร์ด
@@ -7777,35 +7959,45 @@ window.handleAssignmentSave = async function () {
 
   const assignedVehicles = [];
   const assignedDrivers = [];
+  const overrideNotes = [];
   let errorFound = false;
 
   // 3. วนลูปเก็บข้อมูลและตรวจสอบความถูกต้อง
   selectedCards.forEach(card => {
     const plate = card.dataset.plate;
+    const isVehOverride = card.dataset.override === 'true';
     const driverSelect = card.querySelector('.vc-driver-select');
 
-    // หา Option ที่ถูกเลือกเพื่อเช็ค data-busy
     const selectedOpt = driverSelect ? driverSelect.options[driverSelect.selectedIndex] : null;
     const driverName = driverSelect ? driverSelect.value : '';
+    const isDriverBlocked = !!(selectedOpt && selectedOpt.dataset.busy === 'true' && selectedOpt.dataset.override !== 'true');
+    const isDriverOverride = !!(selectedOpt && selectedOpt.dataset.override === 'true');
 
-    // กฎเหล็ก: ต้องระบุคนขับ และคนขับต้องไม่ Busy
-    if (!driverName || (selectedOpt && selectedOpt.dataset.busy === 'true')) {
+    // บล็อกเฉพาะคนขับที่ไม่ระบุ หรือติดสถานะลา/พักงาน (อนุญาตแทรกคิวเมื่อ data-override="true")
+    if (!driverName || isDriverBlocked) {
       errorFound = true;
       if (driverSelect) {
           driverSelect.style.borderColor = 'var(--danger)';
-          driverSelect.classList.add('shake'); // เพิ่ม Effect สั่นเตือน
+          driverSelect.classList.add('shake');
           setTimeout(() => driverSelect.classList.remove('shake'), 500);
       }
     } else {
-      if (driverSelect) driverSelect.style.borderColor = '#cbd5e1'; // Reset border
+      if (driverSelect) driverSelect.style.borderColor = '#cbd5e1';
       assignedVehicles.push(plate);
       assignedDrivers.push(driverName);
+      if (isVehOverride) overrideNotes.push(`รถ ${plate} (${card.dataset.overlapInfo || 'ติดคิว'})`);
+      if (isDriverOverride) overrideNotes.push(`คนขับ ${driverName} (ติดคิว)`);
     }
   });
 
   if (errorFound) {
-    if(typeof showToast === 'function') showToast('ข้อมูลคนขับไม่ถูกต้อง หรือมีการเลือกคนไม่ว่างค่ะ', 'error');
+    if(typeof showToast === 'function') showToast('กรุณาเลือกคนขับที่พร้อมปฏิบัติงาน (ไม่ติดลา/พักงาน) ค่ะ', 'error');
     return;
+  }
+
+  if (overrideNotes.length > 0) {
+    const okOverride = confirm(`⚠️ ยืนยันการจัดรถ/คนขับแทรกคิว?\n\nรายการที่ซ้อนคิว:\n- ${overrideNotes.join('\n- ')}\n\nกด "ตกลง" เพื่ออนุมัติและมอบหมายงานนี้`);
+    if (!okOverride) return;
   }
 
   // 4. UI Loading & Lock Button (ป้องกันกดซ้อนแบบ 100%)
