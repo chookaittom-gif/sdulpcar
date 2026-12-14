@@ -6934,7 +6934,8 @@ function getAvailableVehicles(payload) {
           const pCell = clean(row[idx.vehicle]);
           if (pCell) {
             pCell.split(',').forEach(function(p) {
-              const plate = clean(p);
+              const rawPlate = clean(p);
+              const plate = normalizeRadarPlate_(rawPlate) || rawPlate;
               if (plate) {
                 busyPlatesMap[plate] = job;
                 pushBusySlot_(plate, {
@@ -7051,8 +7052,9 @@ function getAvailableVehicles(payload) {
         if (bStart && bEnd && isOverlapping_(reqStart, reqEnd, bStart, bEnd)) {
           if (resTypeLc === 'vehicle') {
             const avReason = reason || 'งดใช้/ซ่อมบำรุง 🔧';
-            busyPlatesMap[resId] = avReason;
-            pushBusySlot_(resId, {
+            const plateKey = normalizeRadarPlate_(resId) || resId;
+            busyPlatesMap[plateKey] = avReason;
+            pushBusySlot_(plateKey, {
               startISO: avStartISO || '',
               endISO: avEndISO || avStartISO || '',
               startTime: avStartTime,
@@ -7072,15 +7074,29 @@ function getAvailableVehicles(payload) {
     }
 
     const vStatusMap = parseBoolMap_(readSettingKV_('VehicleAvailability').val);
+    const vStatusNormMap = {};
+    Object.keys(vStatusMap).forEach(function(k) {
+      const nk = normalizeRadarPlate_(k);
+      if (nk) vStatusNormMap[nk] = vStatusMap[k];
+    });
     const dStatusMap = parseBoolMap_(readSettingKV_('DriverStatus').val);
+    const dStatusNormMap = {};
+    Object.keys(dStatusMap).forEach(function(k) {
+      const nk = normalizeRadarName_(k);
+      if (nk) dStatusNormMap[nk] = dStatusMap[k];
+    });
 
     const vehiclesRes = getAllVehiclePlatesFromSettings();
     const vehicleStatus = (vehiclesRes.ok ? vehiclesRes.all : []).map(function(v) {
       const p = clean(v.plate);
-      const isManualActive = vStatusMap.hasOwnProperty(p) ? vStatusMap[p] : true;
-      const plateBusyReason = busyPlatesMap[p];
+      const pNorm = normalizeRadarPlate_(p) || p;
+      const isManualActive = vStatusMap.hasOwnProperty(p)
+        ? vStatusMap[p]
+        : (vStatusNormMap.hasOwnProperty(pNorm) ? vStatusNormMap[pNorm] : true);
+      const plateBusyReason = busyPlatesMap[pNorm] || busyPlatesMap[p];
 
       if (plateBusyReason && typeof plateBusyReason === 'string' && /หมดเวลา|พ้นเวลา|expired|past|เลยเวลา/i.test(plateBusyReason)) {
+        delete busyPlatesMap[pNorm];
         delete busyPlatesMap[p];
       }
 
@@ -7097,17 +7113,17 @@ function getAvailableVehicles(payload) {
         };
       }
 
-      if (busyPlatesMap[p]) {
-        const reasonText = busyPlatesMap[p];
-        const slots = busySlotsMap[p] || [];
+      const activeBusyReason = busyPlatesMap[pNorm] || busyPlatesMap[p];
+      if (activeBusyReason) {
+        const reasonText = activeBusyReason;
+        const slots = busySlotsMap[pNorm] || busySlotsMap[p] || [];
         const uniqueRanges = [];
         slots.forEach(function(s) {
           if (s && s.rangeText && uniqueRanges.indexOf(s.rangeText) === -1) {
             uniqueRanges.push(s.rangeText);
           }
         });
-        const hasAvailBlock = slots.some(function(s) { return s && s.source === 'availability'; })
-          || /ซ่อม|repair|maintenance|งดใช้|ส่งซ่อม/i.test(String(reasonText || ''));
+        const hasAvailBlock = slots.some(function(s) { return s && s.source === 'availability'; });
         return {
           plate: p,
           name: v.name,
@@ -7116,7 +7132,7 @@ function getAvailableVehicles(payload) {
           available: false,
           canAdminOverride: !hasAvailBlock,
           busySource: hasAvailBlock ? 'availability' : 'booking',
-          badge: formatVehicleUnavailableLabel_(reasonText),
+          badge: hasAvailBlock ? formatVehicleUnavailableLabel_(reasonText) : 'รถไม่ว่าง',
           busyDetail: stripVehicleReasonDriverNotes_(reasonText),
           busyTimeRange: uniqueRanges.join(', '),
           busySlots: slots
@@ -7141,7 +7157,9 @@ function getAvailableVehicles(payload) {
     const driverList = (driversRes.ok ? driversRes.drivers : []).map(function(d) {
       const name = clean(typeof d === 'object' ? d.name : d);
       const normName = normalizeRadarName_(name) || name;
-      const isManualActive = dStatusMap.hasOwnProperty(name) ? dStatusMap[name] : true;
+      const isManualActive = dStatusMap.hasOwnProperty(name)
+        ? dStatusMap[name]
+        : (dStatusNormMap.hasOwnProperty(normName) ? dStatusNormMap[normName] : true);
       const busyJob = busyDriversMap[normName] || busyDriversMap[name];
       const busySource = busyDriverSourceMap[normName] || busyDriverSourceMap[name] || '';
 
