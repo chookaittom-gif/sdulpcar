@@ -3623,24 +3623,7 @@ function validateBookingTime() {
   }
 }
 
-function wireAvailabilityListeners() {
-  if (window.__vbAvailabilityWired) return;
-  window.__vbAvailabilityWired = true;
-
-  const ids = ['booking-date', 'booking-start', 'booking-end', 'return-date'];
-  ids.forEach(id => {
-    const el = document.getElementById(id);
-    if (!el) return;
-
-    el.addEventListener('change', () => {
-      validateBookingTime();
-      if (window.__vbAvailabilityTimer) clearTimeout(window.__vbAvailabilityTimer);
-      window.__vbAvailabilityTimer = setTimeout(() => {
-        if (typeof loadAvailableVehicles === 'function') loadAvailableVehicles(false);
-      }, 120);
-    });
-  });
-}
+// Note: canonical wireAvailabilityListeners() is defined below alongside installVehicleLoaderOnce().
 
 function wireBookingFormSubmit() {
   const form = document.getElementById('booking-form');
@@ -10270,7 +10253,8 @@ function wireAvailabilityListeners() {
     const r = getEl(IDS.returnDate);
 
     const dIso = normalizeSpaces(d?.dataset?.iso || d?.value || '');
-    const rIso = normalizeSpaces(r?.dataset?.iso || r?.value || '');
+    const isOneWay = (typeof isOneWayTripSelected_ === 'function') && isOneWayTripSelected_();
+    const rIso = isOneWay ? dIso : normalizeSpaces(r?.dataset?.iso || r?.value || '');
     const st = normalizeSpaces(s?.value || '');
     const et = normalizeSpaces(e?.value || '');
 
@@ -10293,7 +10277,10 @@ function wireAvailabilityListeners() {
 
   const scheduleLoad = (reason) => {
     if (!isModalActive()) return;
-    if (!isReady()) return;
+    if (!isReady()) {
+      lastKey = '';
+      return;
+    }
 
     const keyNow = buildKey();
     const allowSameKey = (reason === 'modal_open' || reason === 'rebuilt' || reason === 'observer' || reason === 'watchdog');
@@ -10322,6 +10309,21 @@ function wireAvailabilityListeners() {
 
     const handler = (evt) => {
       if (isDate) ensureThaiISO(el);
+      if (evt && evt.type === 'change') {
+        ensureThaiISO(getEl(IDS.date));
+        ensureThaiISO(getEl(IDS.returnDate));
+        const endEl = getEl(IDS.end);
+        const skipAutoAdvanceOneWay = (
+          id === IDS.start &&
+          typeof isOneWayTripSelected_ === 'function' &&
+          isOneWayTripSelected_() &&
+          endEl &&
+          endEl.dataset.manualEdit !== 'true'
+        );
+        if (!skipAutoAdvanceOneWay && typeof validateBookingTime === 'function') {
+          validateBookingTime();
+        }
+      }
       markDirty();
       scheduleLoad(`${id}:${evt.type}`);
     };
