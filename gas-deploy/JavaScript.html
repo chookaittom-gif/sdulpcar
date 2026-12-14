@@ -2163,7 +2163,7 @@ async function submitBooking(event) {
     const res = await googleScriptRun('createBookingAndBroadcast', payload);
     if (!res || !res.ok) {
       const errMsg = (res && res.error) ? res.error : 'บันทึกไม่สำเร็จ';
-      const isConflict = (res && res.code === 'VEHICLE_CONFLICT') || /รถ.*ว่างไม่พอ|ว่างไม่พอ/.test(errMsg);
+      const isConflict = (res && (res.code === 'VEHICLE_CONFLICT' || res.code === 'VEHICLE_UNAVAILABLE_REPAIR')) || /รถ.*ว่างไม่พอ|ว่างไม่พอ|ส่งซ่อม/.test(errMsg);
       if (isConflict && typeof loadAvailableVehicles === 'function') {
         try {
           loadAvailableVehicles(true, { expandDetails: true });
@@ -5493,8 +5493,11 @@ async function loadAvailableVehicles(force, options) {
     const truckList = vehicles.filter(isTruckType);
     const otherList = vehicles.filter(v => !isVanType(v) && !isTruckType(v));
 
+    const isUsableVehicle = (v) => v.available === true || (v.active !== false && v.canAdminOverride === true);
     const vanAvail = vanList.filter(v => v.available).length;
     const truckAvail = truckList.filter(v => v.available).length;
+    const vanUsable = vanList.filter(isUsableVehicle).length;
+    const truckUsable = truckList.filter(isUsableVehicle).length;
     const totalAvail = vehicles.filter(v => v.available).length;
     const totalCount = vehicles.length;
 
@@ -5502,14 +5505,16 @@ async function loadAvailableVehicles(force, options) {
     window.__VB_AVAIL = {
       van: vanAvail,
       truck: truckAvail,
+      vanUsable: vanUsable,
+      truckUsable: truckUsable,
       availableDrivers: typeof res.availableDriverCount === 'number' ? res.availableDriverCount : null,
       totalActiveDrivers: Number(res.totalActiveDriverCount || 0)
     };
     window.__VB_CAN_SUBMIT__ = true;
 
     const types = [
-      { id: 'van', name: 'รถตู้', icon: '🚐', avail: vanAvail, total: vanList.length },
-      { id: 'truck', name: 'รถบรรทุก', icon: '🚚', avail: truckAvail, total: truckList.length }
+      { id: 'van', name: 'รถตู้', icon: '🚐', avail: vanAvail, usable: vanUsable, total: vanList.length },
+      { id: 'truck', name: 'รถบรรทุก', icon: '🚚', avail: truckAvail, usable: truckUsable, total: truckList.length }
     ];
 
     let html = `
@@ -5520,24 +5525,31 @@ async function loadAvailableVehicles(force, options) {
       <div class="vb-type-grid">`;
 
     types.forEach(t => {
-      const isFull = t.avail === 0;
-      const shouldCheck = prevSelectedTypes.has(t.id);
-      const selectedStyle = shouldCheck
-        ? (isFull
-          ? 'border-color:#f59e0b; background:#fffbeb; box-shadow:0 4px 12px rgba(245,158,11,0.18); transform:translateY(-2px);'
-          : 'border-color:#4f46e5; background:#f5f3ff; box-shadow:0 4px 12px rgba(79,70,229,0.15); transform:translateY(-2px);')
-        : (isFull
-          ? 'border-color:#fed7aa; background:#fff7ed; box-shadow:none; transform:translateY(0);'
-          : 'border-color:#e2e8f0; background:#fff; box-shadow:none; transform:translateY(0);');
+      const isBlocked = t.usable === 0;
+      const isFull = !isBlocked && t.avail === 0;
+      const shouldCheck = !isBlocked && prevSelectedTypes.has(t.id);
+      const selectedStyle = isBlocked
+        ? 'border-color:#fecaca; background:#fef2f2; opacity:0.72; box-shadow:none; transform:translateY(0);'
+        : shouldCheck
+          ? (isFull
+            ? 'border-color:#f59e0b; background:#fffbeb; box-shadow:0 4px 12px rgba(245,158,11,0.18); transform:translateY(-2px);'
+            : 'border-color:#4f46e5; background:#f5f3ff; box-shadow:0 4px 12px rgba(79,70,229,0.15); transform:translateY(-2px);')
+          : (isFull
+            ? 'border-color:#fed7aa; background:#fff7ed; box-shadow:none; transform:translateY(0);'
+            : 'border-color:#e2e8f0; background:#fff; box-shadow:none; transform:translateY(0);');
+      const statusColor = isBlocked ? '#dc2626' : (isFull ? '#c2410c' : '#16a34a');
+      const statusText = isBlocked
+        ? (t.total > 0 ? 'ส่งซ่อม/งดใช้ทั้งหมด' : 'ไม่มีรถในระบบ')
+        : (isFull ? 'เต็มแล้ว · รอแอดมินพิจารณา' : `ว่าง ${t.avail} / ${t.total} คัน`);
       html += `
-        <label style="cursor:pointer; position:relative; min-width:0;">
-          <input type="checkbox" name="carTypeSelect" value="${t.id}" ${shouldCheck ? 'checked' : ''}
+        <label style="cursor:${isBlocked ? 'not-allowed' : 'pointer'}; position:relative; min-width:0;">
+          <input type="checkbox" name="carTypeSelect" value="${t.id}" ${shouldCheck ? 'checked' : ''} ${isBlocked ? 'disabled' : ''}
                  onchange="handleTypeSelection(this)" style="display:none;">
           <div class="type-card" id="card-${t.id}" style="padding:10px 8px; border:2px solid #e2e8f0; border-radius:12px; text-align:center; transition:all 0.2s ease; display:flex; flex-direction:column; align-items:center; min-height:80px; justify-content:center; ${selectedStyle}">
             <div style="font-size:20px; margin-bottom:2px;">${t.icon}</div>
             <div style="font-weight:800; font-size:13px; color:#1e293b;">${t.name}</div>
-            <div style="font-size:11px; color:${isFull ? '#c2410c' : '#16a34a'}; font-weight:700;">
-              ${isFull ? 'เต็มแล้ว · รอแอดมินพิจารณา' : `ว่าง ${t.avail} / ${t.total} คัน`}
+            <div style="font-size:11px; color:${statusColor}; font-weight:700;">
+              ${statusText}
             </div>
           </div>
         </label>`;
@@ -5654,6 +5666,10 @@ window.handleTypeSelection = function(el) {
 
   checkboxes.forEach(cb => {
     const card = document.getElementById('card-' + cb.value);
+    if (cb.disabled) {
+      cb.checked = false;
+      return;
+    }
     if (cb.checked) {
       selected.push(cb.value);
       card.style.borderColor = "#4f46e5";

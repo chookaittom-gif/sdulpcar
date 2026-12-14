@@ -1056,13 +1056,35 @@ function createBookingAndBroadcast(payload) {
 
     let reviewFlag = '';
     if (availabilityCheck.ok) {
+      const isUsableVehicle_ = v => v.available === true || (v.active !== false && v.canAdminOverride === true);
+      const isVanVehicle_ = v => {
+        const vt = String(v.type || '').toLowerCase();
+        return vt === 'van' || vt.indexOf('ตู้') !== -1;
+      };
+      const isTruckVehicle_ = v => {
+        const vt = String(v.type || '').toLowerCase();
+        return vt === 'truck' || vt.indexOf('บรรทุก') !== -1;
+      };
+
+      // บล็อกการจองเฉพาะเมื่อรถประเภทที่ขอติดซ่อม/งดใช้ครบทุกคัน
+      const blockedTypes = [];
+      if (wantsVan && !availabilityCheck.vehicles.some(v => isVanVehicle_(v) && isUsableVehicle_(v))) {
+        blockedTypes.push('รถตู้');
+      }
+      if (wantsTruck && !availabilityCheck.vehicles.some(v => isTruckVehicle_(v) && isUsableVehicle_(v))) {
+        blockedTypes.push('รถบรรทุก');
+      }
+      if (blockedTypes.length > 0) {
+        try { cache.remove(signature); } catch (_) {}
+        return {
+          ok: false,
+          code: 'VEHICLE_UNAVAILABLE_REPAIR',
+          error: `${blockedTypes.join(' และ ')} อยู่ระหว่างส่งซ่อม/งดใช้ทั้งหมดในช่วงวันเวลาดังกล่าว ไม่สามารถจองได้ค่ะ`
+        };
+      }
+
       const matchingVehicles = (wantsVan || wantsTruck)
-        ? availabilityCheck.vehicles.filter(v => {
-            const vt = String(v.type || '').toLowerCase();
-            const isVan = vt === 'van' || vt.indexOf('ตู้') !== -1;
-            const isTruck = vt === 'truck' || vt.indexOf('บรรทุก') !== -1;
-            return (wantsVan && isVan) || (wantsTruck && isTruck);
-          })
+        ? availabilityCheck.vehicles.filter(v => (wantsVan && isVanVehicle_(v)) || (wantsTruck && isTruckVehicle_(v)))
         : availabilityCheck.vehicles;
       const availableCount = matchingVehicles.filter(v => v.available).length;
       const totalMatchingCount = matchingVehicles.length;
