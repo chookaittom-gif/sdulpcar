@@ -8032,6 +8032,7 @@ window.handleAssignmentSave = async function () {
       drivers: assignedDrivers,
       vehicleCount: assignedVehicles.length, // อัปเดต DB ให้ตรงกับที่เลือกจริง
       reason: defaultReason,
+      allowOverride: overrideNotes.length > 0,
       noTelegram: false
     };
     console.log("📦 Saving Assignment Payload:", payload);

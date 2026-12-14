@@ -4270,7 +4270,7 @@ function statusLabelThai_(statusKey) {
   return String(statusKey || '');
 }
 
-function checkResourcesConflict_(sh, idx, sDate, sTime, eDate, eTime, excludeId, checkVehicles, checkDrivers) {
+function checkResourcesConflict_(sh, idx, sDate, sTime, eDate, eTime, excludeId, checkVehicles, checkDrivers, allowOverride) {
     if ((!checkVehicles || !checkVehicles.length) && (!checkDrivers || !checkDrivers.length)) return { hasConflict: false };
     
     // [BERRY FIX] ตรวจสอบ Availability Engine (การลางาน/ซ่อมบำรุง) เป็นด่านแรก
@@ -4286,6 +4286,9 @@ function checkResourcesConflict_(sh, idx, sDate, sTime, eDate, eTime, excludeId,
            if (avail.conflict) return { hasConflict: true, message: `รถ ${v} ไม่พร้อมใช้งาน: ${avail.reason}` };
         }
     }
+
+    // Override skips booking overlaps while keeping leave/repair blocks enforced
+    if (allowOverride === true) return { hasConflict: false };
 
     const data = sh.getDataRange().getValues();
     const reqStart = parseDateTime_(sDate, sTime);
@@ -8523,6 +8526,7 @@ function apiUpdateBookingStatus(payload) {
     var reasonText = (payload.reason == null) ? '' : String(payload.reason);
     var testMode = payload.testMode === true;
     var noTelegram = payload.noTelegram === true;
+    var allowOverride = payload.allowOverride === true;
 
     if (!bookingId) return { ok: false, error: 'กรุณาระบุ Booking ID' };
     if (!newStatus) return { ok: false, error: 'กรุณาระบุสถานะ' };
@@ -8683,7 +8687,7 @@ function apiUpdateBookingStatus(payload) {
 
       // เรียกใช้ฟังก์ชันตรวจสอบการชนกัน
       if (typeof checkResourcesConflict_ === 'function') {
-        var conflictRes = checkResourcesConflict_(sheet, idx, sd, st, ed, et, bookingId, reqVehicles, reqDrivers);
+        var conflictRes = checkResourcesConflict_(sheet, idx, sd, st, ed, et, bookingId, reqVehicles, reqDrivers, allowOverride);
         if (conflictRes && conflictRes.hasConflict) {
           // หากพบการชนกัน จะส่ง Error กลับไปยังหน้าบ้านทันทีและไม่บันทึก
           return { ok: false, error: conflictRes.message }; 
