@@ -10600,6 +10600,23 @@ function isBookingToday(start, end, now) {
   return isSameDay(s, n) || isSameDay(e, n) || (n.getTime() >= s.getTime() && n.getTime() <= e.getTime());
 }
 
+function formatRadarActiveJobs_(activeBookings) {
+  if (!activeBookings || !activeBookings.length) return '';
+  var sorted = activeBookings.slice().reverse().sort(function(a, b) {
+    var sa = (a && a.startAt) ? a.startAt.getTime() : 0;
+    var sb = (b && b.startAt) ? b.startAt.getTime() : 0;
+    return sb - sa;
+  });
+  var primary = String(sorted[0].destination || sorted[0].workName || '').trim();
+  if (sorted.length === 1) return primary;
+  var others = [];
+  for (var i = 1; i < sorted.length; i++) {
+    var label = String(sorted[i].destination || sorted[i].workName || '').trim();
+    if (label && label !== primary && others.indexOf(label) === -1) others.push(label);
+  }
+  return others.length ? (primary + ' (ซ้อน: ' + others.join(', ') + ')') : primary;
+}
+
 function calculateVehicleStatus(plate, ctx) {
   var normPlate = normalizeRadarPlate_(plate);
   var availMap = (ctx && ctx.availMap) ? ctx.availMap : {};
@@ -10628,13 +10645,13 @@ function isTargetActiveRightNow(startAt, endAt) {
   if (!normPlate) return { status: 'unknown', label: '-', color: 'gray', job: 'ไม่พบทะเบียนรถ' };
 
   // 1) เช็คติดภารกิจ (Busy)
-  var busyBooking = (ctx && ctx.approvedBookings || []).find(function(b) {
+  var busyBookings = (ctx && ctx.approvedBookings || []).filter(function(b) {
     var plates = String(b.vehicleRaw || b.vehicle || '').split(/[,\n|\/]+/).map(normalizeRadarPlate_);
     return (plates.indexOf(normPlate) !== -1) && isTargetActiveRightNow(b.startAt, b.endAt);
   });
 
-  var resolved = resolveResourceStatus_(avail ? avail.reason : '', !!busyBooking);
-  if (resolved.key === 'busy' && busyBooking) return buildRadarStatus(resolved.key, busyBooking.destination || busyBooking.workName);
+  var resolved = resolveResourceStatus_(avail ? avail.reason : '', busyBookings.length > 0);
+  if (resolved.key === 'busy' && busyBookings.length > 0) return buildRadarStatus(resolved.key, formatRadarActiveJobs_(busyBookings));
   if (avail) return buildRadarStatus(resolved.key, avail.reason || resolved.label);
   return buildRadarStatus(resolved.key, 'พร้อมใช้งาน');
 }
@@ -10667,13 +10684,13 @@ function isTargetActiveRightNow(startAt, endAt) {
   if (!name) return { status: 'unknown', label: '-', color: 'gray', job: 'ไม่พบชื่อพนักงาน' };
 
   // 1) เช็คภารกิจจากงานจอง (ติดภารกิจ)
-  var busyBooking = (ctx && ctx.approvedBookings || []).find(function(b) {
+  var busyBookings = (ctx && ctx.approvedBookings || []).filter(function(b) {
     var drivers = String(b.driverRaw || b.driver || '').split(/[,\n|\/]+/).map(normalizeRadarName_);
     return (drivers.indexOf(name) !== -1) && isTargetActiveRightNow(b.startAt, b.endAt);
   });
   
-  var resolved = resolveResourceStatus_(avail ? avail.reason : '', !!busyBooking);
-  if (resolved.key === 'busy' && busyBooking) return buildRadarStatus(resolved.key, busyBooking.destination || busyBooking.workName);
+  var resolved = resolveResourceStatus_(avail ? avail.reason : '', busyBookings.length > 0);
+  if (resolved.key === 'busy' && busyBookings.length > 0) return buildRadarStatus(resolved.key, formatRadarActiveJobs_(busyBookings));
   if (avail) return buildRadarStatus(resolved.key, avail.reason || resolved.label);
   return buildRadarStatus(resolved.key, 'พร้อมปฏิบัติงาน');
 }
