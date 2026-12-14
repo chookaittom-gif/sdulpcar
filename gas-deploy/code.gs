@@ -4332,6 +4332,7 @@ function checkResourcesConflict_(sh, idx, sDate, sTime, eDate, eTime, excludeId,
     // Override skips booking overlaps while keeping leave/repair blocks enforced
     if (allowOverride === true) return { hasConflict: false };
 
+    const actualEndsMap = (typeof getActualEndsMap === 'function') ? getActualEndsMap() : {};
     const data = sh.getDataRange().getValues();
     const reqStart = parseDateTime_(sDate, sTime);
     const reqEnd = parseDateTime_(eDate, eTime);
@@ -4356,9 +4357,15 @@ function checkResourcesConflict_(sh, idx, sDate, sTime, eDate, eTime, excludeId,
         const rEndTime = parseTimeSafe_(row[idx.endTime]);
 
         const exStart = parseDateTime_(rStartISO, rStartTime);
-        const exEnd = parseDateTime_(rEndISO, rEndTime);
+        let exEnd = parseDateTime_(rEndISO, rEndTime);
 
         if (!exStart || !exEnd) continue;
+
+        const aEndObj = actualEndsMap[rowId];
+        if (aEndObj && aEndObj.actualEndAtObj && !isNaN(aEndObj.actualEndAtObj.getTime()) && aEndObj.actualEndAtObj.getTime() < exEnd.getTime()) {
+            exEnd = aEndObj.actualEndAtObj;
+        }
+        if (exEnd.getTime() <= exStart.getTime()) continue;
         
         // Logic Overlap: (StartA < EndB) && (EndA > StartB)
         const isOverlapping = (reqStart < exEnd && reqEnd > exStart);
@@ -6897,7 +6904,6 @@ function getAvailableVehicles(payload) {
 
       const statusRaw = String(row[idx.status] || '').trim().toLowerCase();
       const status = getStatusKeySafe_(statusRaw);
-      const isSoftClosedStatus = /(closed|completed|done|finish|ปิด|เสร็จ|จบ)/.test(statusRaw);
       if (status === 'approved' || status === 'pending' || status === 'driver_special_approved') {
         const bookingDateValidation = validateDateRange(
           row[idx.startDate],
@@ -6914,7 +6920,7 @@ function getAvailableVehicles(payload) {
         let bEnd = parseDateTime_(rEndISO, bookingDateValidation.endTime);
 
         const aEndObj = actualEndsMap[rowId];
-        if (isSoftClosedStatus && aEndObj && aEndObj.actualEndAtObj && !isNaN(aEndObj.actualEndAtObj.getTime())) {
+        if (aEndObj && aEndObj.actualEndAtObj && !isNaN(aEndObj.actualEndAtObj.getTime()) && (!bEnd || aEndObj.actualEndAtObj.getTime() < bEnd.getTime())) {
           bEnd = aEndObj.actualEndAtObj;
         }
 
@@ -10482,10 +10488,9 @@ function buildRadarContext_() {
         return;
       }
       
-      // ใช้ Actual End เฉพาะกรณีงานปิดจริงเท่านั้น (กันข้อมูลค้างใน BookingActualEnd)
-      if (b.isSoftClosed === true && b.bookingId && actualEndsMap[b.bookingId]) {
+      if (b.bookingId && actualEndsMap[b.bookingId]) {
          var aEndObj = actualEndsMap[b.bookingId].actualEndAtObj;
-         if (aEndObj && aEndObj.getTime() < endAt.getTime()) {
+         if (aEndObj && !isNaN(aEndObj.getTime()) && aEndObj.getTime() < endAt.getTime()) {
            Logger.log('[Radar] STEP3 Early End Overwrite: id=%s %s -> %s', String(b.bookingId || ''), fmt_(endAt), fmt_(aEndObj));
            endAt = aEndObj;
            rawEndTime = Utilities.formatDate(aEndObj, TZ, 'HH:mm');
@@ -10879,6 +10884,26 @@ function closeBookingActualEnd(payload) {
 
     if (!bId) throw new Error("ไม่ระบุรหัสอ้างอิง Booking ID");
 
+    var now = new Date();
+    var bookingObj = null;
+    if (typeof getBookingById === 'function') {
+      var bookingRes = getBookingById(bId);
+      if (bookingRes && bookingRes.ok && bookingRes.data) bookingObj = bookingRes.data;
+    }
+    if (!bookingObj && typeof getById === 'function') {
+      var fallbackRes = getById(bId);
+      if (fallbackRes && fallbackRes.ok && fallbackRes.data) bookingObj = fallbackRes.data;
+    }
+
+    if (bookingObj) {
+      var sDateISO = parseDateToISO_(bookingObj.startDate || bookingObj['วันที่ไป']);
+      var sTimeStr = parseTimeSafe_(bookingObj.startTime || bookingObj['เวลาไป']);
+      var startAt = (sDateISO && typeof parseDateTime_ === 'function') ? parseDateTime_(sDateISO, sTimeStr || '00:00') : null;
+      if (startAt && !isNaN(startAt.getTime()) && now.getTime() < startAt.getTime()) {
+        return { ok: false, error: 'ยังไม่ถึงเวลาเริ่มเดินทาง ไม่สามารถปิดงานก่อนเวลาได้ (หากไม่เดินทางกรุณาใช้ปุ่ม ยกเลิกงาน แทน)' };
+      }
+    }
+
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var sh = ss.getSheetByName('BookingActualEnd');
     if (!sh) {
@@ -10895,7 +10920,6 @@ function closeBookingActualEnd(payload) {
       }
     }
 
-    var now = new Date();
     var tz = Session.getScriptTimeZone() || 'Asia/Bangkok';
     var aDateISO = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
     var aTimeStr = Utilities.formatDate(now, tz, 'HH:mm');
@@ -10930,22 +10954,6 @@ function closeBookingActualEnd(payload) {
 
     var notifyResult = null;
     try {
-      var bookingObj = null;
-
-      if (typeof getBookingById === 'function') {
-        var bookingRes = getBookingById(bId);
-        if (bookingRes && bookingRes.ok && bookingRes.data) {
-          bookingObj = bookingRes.data;
-        }
-      }
-
-      if (!bookingObj && typeof getById === 'function') {
-        var fallbackRes = getById(bId);
-        if (fallbackRes && fallbackRes.ok && fallbackRes.data) {
-          bookingObj = fallbackRes.data;
-        }
-      }
-
       if (!bookingObj) {
         bookingObj = { bookingId: bId, status: 'approved' };
       }

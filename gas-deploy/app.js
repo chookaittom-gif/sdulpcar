@@ -8003,7 +8003,20 @@ window.handleAssignmentSave = async function () {
   }
 
   if (overrideNotes.length > 0) {
-    const okOverride = confirm(`⚠️ ยืนยันการจัดรถ/คนขับแทรกคิว?\n\nรายการที่ซ้อนคิว:\n- ${overrideNotes.join('\n- ')}\n\nกด "ตกลง" เพื่ออนุมัติและมอบหมายงานนี้`);
+    let okOverride = true;
+    if (typeof window.showCustomConfirm === 'function') {
+      const esc = (v) => (typeof escapeHtml === 'function' ? escapeHtml(String(v || '')) : String(v || ''));
+      const htmlDetails = 'รายการที่ซ้อนคิว:<br>' + overrideNotes.map(n => '• ' + esc(n)).join('<br>') + '<br><br>กดยืนยันเพื่ออนุมัติและมอบหมายงานนี้';
+      okOverride = await window.showCustomConfirm(
+        '⚠️ ยืนยันจัดรถ/คนขับแทรกคิว',
+        htmlDetails,
+        '⚠️ ยืนยันแทรกคิว',
+        'ยกเลิก',
+        '#d97706'
+      );
+    } else {
+      okOverride = confirm(`⚠️ ยืนยันการจัดรถ/คนขับแทรกคิว?\n\nรายการที่ซ้อนคิว:\n- ${overrideNotes.join('\n- ')}\n\nกด "ตกลง" เพื่ออนุมัติและมอบหมายงานนี้`);
+    }
     if (!okOverride) return;
   }
 
@@ -8021,7 +8034,8 @@ window.handleAssignmentSave = async function () {
     // 🍓 BERRY FIX: จัดคำพูดเหตุผลให้ตรงกับบริบท (อนุมัติใหม่ vs เปลี่ยนแปลง)
     const origStatus = String(window.__ASSIGN_CTX__.status || '').toLowerCase().trim();
     const isReassign = (origStatus === 'approved' || origStatus === 'driver_special_approved');
-    const defaultReason = isReassign ? 'อัปเดตการมอบหมายรถ/คนขับใหม่' : 'อนุมัติและมอบหมายงานเรียบร้อย';
+    const overrideSuffix = overrideNotes.length > 0 ? ` [แทรกคิว: ${overrideNotes.join(', ')}]` : '';
+    const defaultReason = (isReassign ? 'อัปเดตการมอบหมายรถ/คนขับใหม่' : 'อนุมัติและมอบหมายงานเรียบร้อย') + overrideSuffix;
 
     // 5. สร้าง Payload
     const payload = {
@@ -8079,6 +8093,20 @@ window.handleAssignmentEarlyClose = async function () {
   if (!bId) {
     if (typeof showToast === 'function') showToast('ไม่พบ Booking ID', 'error');
     return;
+  }
+
+  var sdRaw = String(window.__ASSIGN_CTX__.startDate || '').trim();
+  var stRaw = String(window.__ASSIGN_CTX__.startTime || '00:00').trim();
+  var dm = sdRaw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (dm) {
+    var yr = parseInt(dm[1], 10);
+    if (yr > 2400) yr -= 543;
+    var tm = stRaw.match(/(\d{1,2}):(\d{2})/);
+    var startAt = new Date(yr, parseInt(dm[2], 10) - 1, parseInt(dm[3], 10), tm ? parseInt(tm[1], 10) : 0, tm ? parseInt(tm[2], 10) : 0, 0, 0);
+    if (!isNaN(startAt.getTime()) && Date.now() < startAt.getTime()) {
+      if (typeof showToast === 'function') showToast('ยังไม่ถึงเวลาเริ่มเดินทาง ไม่สามารถปิดงานก่อนเวลาได้ (หากไม่เดินทางกรุณาใช้ปุ่ม ยกเลิกงาน แทน)', 'warning');
+      return;
+    }
   }
 
   var btn = document.getElementById('assignment-close-job-btn');
@@ -8147,6 +8175,7 @@ window.handleAssignmentEarlyClose = async function () {
 
     if (typeof closeModalA11y === 'function') {
       closeModalA11y('assignment-modal');
+      closeModalA11y('activity-modal');
     }
 
     if (typeof loadBookingsView === 'function') loadBookingsView();
