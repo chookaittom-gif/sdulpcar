@@ -4025,11 +4025,16 @@ function getById(bookingId) {
     const sheetRowNumber = foundRowIndex + 2;
     const rowValues = _sheetApiGetValues_(sh, sheetRowNumber, 1, 1, headers.length, 'getById row')[0];
     const startISO = parseDateToISO_(rowValues[idx.startDate]);
+    const statusKey = getStatusKeySafe_(rowValues[idx.status]);
+    const aEndObj = (typeof getActualEndsMap === 'function') ? getActualEndsMap()[idToFind] : null;
+    const useActualEnd = !!(aEndObj && (statusKey === 'approved' || statusKey === 'driver_special_approved'));
+    const baseEndDate = parseDateToISO_(rowValues[idx.endDate]) || startISO;
+    const baseEndTime = parseTimeSafe_(rowValues[idx.endTime]);
 
     const bookingObject = {
       bookingId: idToFind,
       name: String(rowValues[idx.name] || '').trim(),
-      status: getStatusKeySafe_(rowValues[idx.status]),
+      status: statusKey,
       phone: formatPhoneNumber_(rowValues[idx.phone]),
       position: String(rowValues[idx.position] || '').trim(),
       org: String(rowValues[idx.department] || '').trim(),
@@ -4050,8 +4055,9 @@ function getById(bookingId) {
 
       startDate: startISO,
       startTime: parseTimeSafe_(rowValues[idx.startTime]),
-      endDate: parseDateToISO_(rowValues[idx.endDate]) || startISO,
-      endTime: parseTimeSafe_(rowValues[idx.endTime]),
+      endDate: useActualEnd ? aEndObj.actualEndDate : baseEndDate,
+      endTime: useActualEnd ? aEndObj.actualEndTime : baseEndTime,
+      actualEndAt: useActualEnd ? aEndObj.actualEndAtISO : null,
       passengers: String(rowValues[idx.passengers] || '').trim(),
       fileUrl: String(rowValues[idx.fileUrl] || '').trim(),
       reason: String(rowValues[idx.reason] || '').trim(),

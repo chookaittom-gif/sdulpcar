@@ -8178,26 +8178,37 @@ window.handleAssignmentEarlyClose = async function () {
       closeModalA11y('activity-modal');
     }
 
-    if (typeof loadBookingsView === 'function') loadBookingsView();
-    if (typeof updateCounters === 'function') updateCounters();
-    // 🍓 BERRY FIX: 1 view = 1 loader — เรียก loadAdminPanelData ทีเดียว
-    // (มี auto-sync Radar + DayOff อยู่ใน loadAdminPanelData แล้ว line 627-630)
+    var patchEarlyClose = function(item) {
+      if (!item) return;
+      item.actualEndAt = res.actualEndAtISO || new Date().toISOString();
+      if (res.actualEndDate) item.endDate = res.actualEndDate;
+      if (res.actualEndTime) item.endTime = res.actualEndTime;
+    };
+    if (window.bookingsById && typeof window.bookingsById.get === 'function') {
+      patchEarlyClose(window.bookingsById.get(bId));
+    }
+    if (Array.isArray(window.allBookingsData)) {
+      patchEarlyClose(window.allBookingsData.find(function(x) { return String(x && x.bookingId || '') === bId; }));
+    }
+
+    if (typeof refreshBookingUiAfterMutation === 'function') {
+      await refreshBookingUiAfterMutation({ forceSync: true, reloadCounters: true });
+    } else {
+      if (typeof loadBookingsView === 'function') loadBookingsView();
+      if (typeof updateCounters === 'function') updateCounters();
+      if (typeof renderCalendar === 'function') {
+        var y = (window.calendarState && window.calendarState.currentYear)
+          ? window.calendarState.currentYear
+          : new Date().getFullYear();
+        var m = (window.calendarState && window.calendarState.currentMonth)
+          ? window.calendarState.currentMonth
+          : (new Date().getMonth() + 1);
+        renderCalendar(y, m);
+      }
+    }
     if (typeof loadAdminPanelData === 'function') {
       loadAdminPanelData().catch(function(e) { console.warn('[EarlyClose] AdminPanel refresh fail:', e); });
     }
-
-    if (typeof renderCalendar === 'function') {
-      var y = (window.calendarState && window.calendarState.currentYear)
-        ? window.calendarState.currentYear
-        : new Date().getFullYear();
-      var m = (window.calendarState && window.calendarState.currentMonth)
-        ? window.calendarState.currentMonth
-        : (new Date().getMonth() + 1);
-      renderCalendar(y, m);
-    }
-
-    // ✅ ลบ redundant calls — loadAdminPanelData() จัดการ Radar/DayOff ทั้งหมดแล้ว
-    console.log('[EarlyClose] ✅ Post-action refresh via shared loadAdminPanelData()');
 
     console.log('[AssignmentEarlyClose] success bookingId=', bId);
   } catch (e) {
