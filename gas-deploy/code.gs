@@ -9427,10 +9427,47 @@ function _getAvailabilitySheet() {
   return sh;
 }
 
+// shortcut: เช็คงาน approved ทับตามช่วงจอง ไม่คิด actualEnd, ใช้เมื่อต้องการความแม่นกว่านี้
+function findApprovedOverlaps_(resType, resId, sd, st, ed, et) {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Data');
+  if (!sh || sh.getLastRow() < 2) return [];
+  var data = _sheetApiGetValues_(sh, 1, 1, sh.getLastRow(), sh.getLastColumn(), 'findApprovedOverlaps_ read');
+  var h = data[0].map(function(x) { return String(x || '').trim(); });
+  var c = {
+    id: h.indexOf('Booking ID'), status: h.indexOf('สถานะ'),
+    sd: h.indexOf('วันเริ่มต้น'), st: h.indexOf('เวลาเริ่มต้น'),
+    ed: h.indexOf('วันสิ้นสุด'), et: h.indexOf('เวลาสิ้นสุด'),
+    res: h.indexOf(resType === 'driver' ? 'พนักงานขับรถ' : 'เลขทะเบียนรถ')
+  };
+  for (var k in c) if (c[k] < 0) return [];
+  var rs = parseDateTime_(parseDateToISO_(sd), parseTimeSafe_(st));
+  var re = parseDateTime_(parseDateToISO_(ed) || parseDateToISO_(sd), parseTimeSafe_(et));
+  if (!rs || !re) return [];
+  var norm = resType === 'driver' ? normalizeRadarName_ : normalizeRadarPlate_;
+  var target = norm(resId);
+  var out = [];
+  for (var i = 1; i < data.length; i++) {
+    var r = data[i];
+    var s = getStatusKeySafe_(r[c.status]);
+    if (s !== 'approved' && s !== 'driver_special_approved') continue;
+    var bs = parseDateTime_(parseDateToISO_(r[c.sd]), parseTimeSafe_(r[c.st]));
+    var be = parseDateTime_(parseDateToISO_(r[c.ed]) || parseDateToISO_(r[c.sd]), parseTimeSafe_(r[c.et]));
+    if (!bs || !be || !(rs < be && re > bs)) continue;
+    var hit = String(r[c.res] || '').split(',').some(function(x) { return norm(x.trim()) === target; });
+    if (hit) out.push(String(r[c.id]).trim() + ' (' + (resType === 'driver' ? 'คนขับ ' : 'รถ ') + resId + ')');
+  }
+  return out;
+}
+
 function createAvailabilityBlock(payload) {
   var lock = LockService.getScriptLock();
   if(!lock.tryLock(5000)) return {ok:false, error:'System busy'};
   try {
+    if (payload.confirmOverlap !== true) {
+      var ovType = String(payload.resourceType || '').toLowerCase();
+      var ov = findApprovedOverlaps_(ovType, payload.resourceId, payload.startDate, payload.startTime, payload.endDate || payload.startDate, payload.endTime);
+      if (ov.length) return {ok:false, overlap:true, items:ov, error:'ทับกับงานที่อนุมัติแล้ว'};
+    }
     var sh = _getAvailabilitySheet();
     var headers = _sheetApiGetValues_(sh, 1, 1, 1, sh.getLastColumn(), 'createAvailabilityBlock headers')[0];
     var assignedDriverColIndex = headers.indexOf('assignedDriver');
@@ -9742,6 +9779,11 @@ function saveMaintenanceAvailability(payload) {
   var lock = LockService.getScriptLock();
   if(!lock.tryLock(10000)) return {ok:false, error:'System busy'};
   try {
+    if (payload.confirmOverlap !== true && String(payload.repairMode || 'one_day') !== 'service_center') {
+      var ov = findApprovedOverlaps_('vehicle', payload.vehiclePlate || payload.resourceId, payload.startDate, payload.startTime, payload.endDate || payload.startDate, payload.endTime)
+        .concat(payload.assignedDriver ? findApprovedOverlaps_('driver', payload.assignedDriver, payload.startDate, payload.startTime, payload.endDate || payload.startDate, payload.endTime) : []);
+      if (ov.length) return {ok:false, overlap:true, items:ov, error:'ทับกับงานที่อนุมัติแล้ว'};
+    }
     var sh = _getAvailabilitySheet();
     var headers = _sheetApiGetValues_(sh, 1, 1, 1, sh.getLastColumn(), 'saveMaintenanceAvailability headers')[0];
     var timestamp = new Date();

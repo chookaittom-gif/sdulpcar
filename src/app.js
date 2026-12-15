@@ -875,27 +875,31 @@ window.submitSuspend = async function(e) {
     const assignedDriver = (type === 'vehicle' && driverSelect) ? driverSelect.value : '';
 
     try {
-        let blockRes;
-        if (type === 'vehicle' && assignedDriver) {
-             blockRes = await googleScriptRun('saveMaintenanceAvailability', {
-                 vehiclePlate: id,
-                 startDate: start, startTime: startTime,
-                 endDate: end, endTime: endTime,
-                 reason: reason,
-                 createdBy: adminName,
-                 assignedDriver: assignedDriver
-             });
-        } else {
-            blockRes = await googleScriptRun('createAvailabilityBlock', {
+        const saveBlock = (confirmOverlap) => (type === 'vehicle' && assignedDriver)
+            ? googleScriptRun('saveMaintenanceAvailability', {
+                vehiclePlate: id,
+                startDate: start, startTime: startTime,
+                endDate: end, endTime: endTime,
+                reason: reason,
+                createdBy: adminName,
+                assignedDriver: assignedDriver,
+                confirmOverlap: confirmOverlap
+            })
+            : googleScriptRun('createAvailabilityBlock', {
                 resourceType: type, resourceId: id,
                 startDate: start, startTime: startTime,
                 endDate: end, endTime: endTime,
-                reason: reason, 
+                reason: reason,
                 createdBy: adminName,
-                assignedDriver: type === 'vehicle' ? assignedDriver : id
+                assignedDriver: type === 'vehicle' ? assignedDriver : id,
+                confirmOverlap: confirmOverlap
             });
+        let blockRes = await saveBlock(false);
+        if (blockRes && blockRes.overlap) {
+            const msg = 'พบงานที่อนุมัติแล้วทับช่วงเวลานี้:\n- ' + blockRes.items.join('\n- ') + '\n\nงานเดิมจะไม่ถูกยกเลิกอัตโนมัติ ยืนยันบันทึกต่อหรือไม่?';
+            if (!confirm(msg)) return;
+            blockRes = await saveBlock(true);
         }
-        
         if (!blockRes || !blockRes.ok) throw new Error(blockRes ? blockRes.error : 'Failed to create block');
 
         closeModalA11y('suspend-modal');
