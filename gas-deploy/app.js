@@ -4625,9 +4625,14 @@ function showDayBookings(dateStr) {
         createGroupHtml(groups.pending, 'รออนุมัติ', '#f59e0b') +
         createGroupHtml(groups.other, 'อื่นๆ', '#64748b');
 
+    const safeDateArg = String(dateStr || '').replace(/[^0-9-]/g, '');
+    const openBookingOnclick = safeDateArg
+      ? `showBookingForm({ startDate: '${safeDateArg}', endDate: '${safeDateArg}' })`
+      : 'showBookingForm()';
+
     footer.innerHTML = `
       <button type="button" class="btn btn-secondary" onclick="closeActivityModal()">ปิด</button>
-      <button type="button" class="btn btn-primary" onclick="showBookingForm()">✏️ จองเพิ่ม</button>
+      <button type="button" class="btn btn-primary" onclick="${openBookingOnclick}">✏️ จองเพิ่ม</button>
     `;
 
     if (typeof openModalA11y === 'function') openModalA11y('activity-modal');
@@ -5043,6 +5048,20 @@ async function refreshBookingFormUI() {
 // [ANCHOR: Form Preparation Helper]
 function showBookingForm(initialData) {
   console.log('🚗 Opening booking form with data:', initialData);
+
+  // ปิด activity-modal อัตโนมัติถ้าเปิดค้างอยู่ เพื่อไม่ให้ modal ซ้อนกันและไม่แย่ง focus
+  try {
+    const activityModal = document.getElementById('activity-modal');
+    if (activityModal && (activityModal.classList.contains('active') || activityModal.style.display === 'flex')) {
+      activityModal.__returnFocus = null;
+      if (typeof closeActivityModal === 'function') closeActivityModal();
+      else if (typeof closeModalA11y === 'function') closeModalA11y('activity-modal');
+      else {
+        activityModal.classList.remove('active', 'show', 'is-open');
+        activityModal.style.display = 'none';
+      }
+    }
+  } catch (e) { console.warn('auto-close activity-modal error:', e); }
 
   // 1. ✅ เตรียมฟอร์มและปุ่ม Submit
   try { prepareBookingForm(); } catch (e) { console.warn('prepareBookingForm error:', e); }
