@@ -3390,13 +3390,15 @@ function parseTimeToMins_(hhmm) {
 }
 
 function fmtMinsToHHMM_(mins) {
-  return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+  const total = Math.round(Number(mins));
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 }
 
 function computeOneWayWindow_(tripType, anchorHHMM, oneWayMins) {
   const tt = String(tripType || '').trim();
   const anchor = parseTimeToMins_(anchorHHMM);
-  const dur = Number(oneWayMins);
+  const rawDur = Number(oneWayMins);
+  const dur = Number.isFinite(rawDur) ? Math.round(rawDur) : NaN;
   if (!Number.isFinite(anchor)) {
     return { ok: false, code: 'INVALID_TIME', error: 'กรุณาระบุเวลาที่ถูกต้อง' };
   }
@@ -5498,13 +5500,25 @@ function setupTripTypeControls(initialTripType) {
   };
   window.syncOneWayBookingTime_ = syncOneWayTimes;
 
+  const isCustomDurationSelected = () => {
+    const activeBtn = oneWayQuickWrap ? oneWayQuickWrap.querySelector('[data-oneway-mins].active') : null;
+    return !!(activeBtn && String(activeBtn.dataset.onewayMins) === 'custom');
+  };
+
+  const syncCustomDurationState = () => {
+    const enabled = isOneWay(getCurrentTripType()) && isCustomDurationSelected();
+    if (oneWayCustomWrap) oneWayCustomWrap.classList.toggle('hidden', !enabled);
+    if (oneWayCustomHoursEl) oneWayCustomHoursEl.disabled = !enabled;
+    if (oneWayCustomMinsEl) oneWayCustomMinsEl.disabled = !enabled;
+  };
+
   const setOneWayDurationActive = (val, triggerReload) => {
     if (oneWayQuickWrap) {
       oneWayQuickWrap.querySelectorAll('[data-oneway-mins]').forEach(btn => {
         btn.classList.toggle('active', String(btn.dataset.onewayMins) === String(val));
       });
     }
-    if (oneWayCustomWrap) oneWayCustomWrap.classList.toggle('hidden', String(val) !== 'custom');
+    syncCustomDurationState();
     syncOneWayTimes(triggerReload);
   };
 
@@ -5517,6 +5531,7 @@ function setupTripTypeControls(initialTripType) {
       opt.classList.toggle('active', active);
     });
 
+    syncCustomDurationState();
     if (dtCard) dtCard.classList.toggle('one-way-mode', oneWay);
     if (startField) startField.classList.toggle('hidden', oneWay);
     if (oneWayTimeField) oneWayTimeField.classList.toggle('hidden', !oneWay);
