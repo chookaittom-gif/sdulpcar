@@ -792,7 +792,8 @@
 
                 <div class="form-group">
                   <label for="booking-phone">เบอร์โทรศัพท์ *</label>
-                  <input type="tel" id="booking-phone" name="phone" required pattern="[0-9]*">
+                  <input type="tel" id="booking-phone" name="phone" required inputmode="numeric" minlength="10" maxlength="10" pattern="0[0-9]{9}" placeholder="เช่น 0812345678" autocomplete="tel-national">
+                  <small id="booking-phone-hint" style="display:block; margin-top:4px; font-size:0.78rem; color:#64748b;">กรอกตัวเลข 10 หลัก ขึ้นต้นด้วย 0</small>
                 </div>
 
                 <div class="form-group">
@@ -1007,11 +1008,12 @@
               <div class="form-group">
                 <label for="cancel-phone">เบอร์โทรศัพท์ที่ใช้จอง *</label>
                 <div style="display: flex; gap: 8px;">
-                  <input type="tel" id="cancel-phone" name="phone" required pattern="[0-9]*" placeholder="กรอกเบอร์โทรศัพท์" style="flex:1;">
+                  <input type="tel" id="cancel-phone" name="phone" required inputmode="numeric" minlength="10" maxlength="10" pattern="0[0-9]{9}" placeholder="กรอกเบอร์โทรศัพท์ 10 หลัก" autocomplete="tel-national" style="flex:1;">
                   <button type="button" class="btn btn-warning btn-sm" onclick="handleSearchBookingId()" id="btn-search-id">
                     🔍 ค้นหา
                   </button>
                 </div>
+                <small id="cancel-phone-hint" style="display:block; margin-top:4px; font-size:0.78rem; color:#64748b;">กรอกตัวเลข 10 หลัก ขึ้นต้นด้วย 0</small>
               </div>
 
               <div class="form-group" style="margin-top:1rem;">

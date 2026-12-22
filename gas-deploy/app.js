@@ -3307,6 +3307,7 @@ function wireHeaderButtons() {
     });
 
     bind(cancelBtn, () => {
+        if (typeof wirePhoneInputValidation === 'function') wirePhoneInputValidation('cancel-phone', 'cancel-phone-hint');
         if (typeof openModalA11y === 'function') openModalA11y('cancel-modal');
     });
 
@@ -4820,6 +4821,58 @@ function renderFileLinks(fileVal) {
 /* =========================================
    [BERRY FIX] Core Form Logic & Validation
    ========================================= */
+const THAI_PHONE_REGEX = /^0\d{9}$/;
+
+function sanitizeThaiPhone(raw) {
+  return String(raw || '').replace(/\D/g, '').slice(0, 10);
+}
+
+function isValidThaiPhone(raw) {
+  return THAI_PHONE_REGEX.test(sanitizeThaiPhone(raw));
+}
+
+function syncPhoneInputFeedback(inputEl, hintEl) {
+  if (!inputEl) return;
+  const cleaned = sanitizeThaiPhone(inputEl.value);
+  if (inputEl.value !== cleaned) inputEl.value = cleaned;
+
+  if (!cleaned) {
+    inputEl.setCustomValidity('');
+    if (hintEl) {
+      hintEl.textContent = 'กรอกตัวเลข 10 หลัก ขึ้นต้นด้วย 0';
+      hintEl.style.color = '#64748b';
+    }
+    return;
+  }
+
+  if (THAI_PHONE_REGEX.test(cleaned)) {
+    inputEl.setCustomValidity('');
+    if (hintEl) {
+      hintEl.textContent = 'เบอร์โทรศัพท์ถูกต้อง (10/10 หลัก)';
+      hintEl.style.color = '#16a34a';
+    }
+    return;
+  }
+
+  inputEl.setCustomValidity('กรุณากรอกเบอร์โทรศัพท์ 10 หลัก ขึ้นต้นด้วย 0');
+  if (hintEl) {
+    hintEl.textContent = !cleaned.startsWith('0')
+      ? 'เบอร์โทรศัพท์ต้องขึ้นต้นด้วย 0 (เช่น 0812345678)'
+      : `กรอกแล้ว ${cleaned.length}/10 หลัก (ต้องครบ 10 หลัก)`;
+    hintEl.style.color = '#dc2626';
+  }
+}
+
+function wirePhoneInputValidation(inputId, hintId) {
+  const inputEl = document.getElementById(inputId);
+  if (!inputEl || inputEl.dataset.phoneWired === '1') return;
+  inputEl.dataset.phoneWired = '1';
+  const hintEl = hintId ? document.getElementById(hintId) : null;
+  const sync = () => syncPhoneInputFeedback(inputEl, hintEl);
+  inputEl.addEventListener('input', sync);
+  sync();
+}
+
 function prepareBookingPayload(form) {
   if (!form) return null;
   const fd = new FormData(form);
@@ -4882,9 +4935,20 @@ function prepareBookingPayload(form) {
     }
   }
 
-  // 4. Clean Phone
+  // 4. Clean & Validate Phone
   const phoneEl = document.getElementById('booking-phone');
-  if (phoneEl) payload.phone = phoneEl.value.trim().replace(/\D/g, '');
+  const cleanedPhone = sanitizeThaiPhone(phoneEl ? phoneEl.value : payload.phone);
+  if (phoneEl && phoneEl.value !== cleanedPhone) phoneEl.value = cleanedPhone;
+  if (!isValidThaiPhone(cleanedPhone)) {
+    if (phoneEl) {
+      phoneEl.setCustomValidity('กรุณากรอกเบอร์โทรศัพท์ 10 หลัก ขึ้นต้นด้วย 0');
+      if (typeof phoneEl.reportValidity === 'function') phoneEl.reportValidity();
+      if (typeof phoneEl.focus === 'function') phoneEl.focus();
+    }
+    throw new Error('กรุณากรอกเบอร์โทรศัพท์ 10 หลัก ขึ้นต้นด้วย 0');
+  }
+  if (phoneEl) phoneEl.setCustomValidity('');
+  payload.phone = cleanedPhone;
 
   // 5. Date ISO
   const toISODate = (elId) => {
@@ -4991,6 +5055,12 @@ function prepareBookingForm() {
     wireBookingQuickTimeButtonsOnce();
   } catch (e) {
     console.warn('setupBookingOtherWorkTypeField error:', e);
+  }
+  try {
+    wirePhoneInputValidation('booking-phone', 'booking-phone-hint');
+    wirePhoneInputValidation('cancel-phone', 'cancel-phone-hint');
+  } catch (e) {
+    console.warn('wirePhoneInputValidation error:', e);
   }
 
   // 4) Auto Focus
@@ -6890,7 +6960,8 @@ window.openCancelModalFromDetail = function(bookingId, phone) {
             // --- A. กรอกเบอร์โทรให้อัตโนมัติ ---
             const phoneInput = document.getElementById('cancel-phone');
             if(phoneInput && phone && phone !== 'undefined' && phone !== 'null') {
-                phoneInput.value = phone; 
+                phoneInput.value = sanitizeThaiPhone(phone);
+                phoneInput.dispatchEvent(new Event('input', { bubbles: true }));
             }
 
             // --- B. สร้าง Dropdown เลือก ID ให้อัตโนมัติ (ข้ามขั้นตอนกดค้นหา) ---
@@ -10616,10 +10687,17 @@ window.submitCancelBooking = async function(event) {
 
     // ดึงค่า
     const bookingId = idEl ? idEl.value : '';
-    const phone = phoneEl ? phoneEl.value : '';
+    const phone = sanitizeThaiPhone(phoneEl ? phoneEl.value : '');
     const reason = reasonEl ? reasonEl.value : '';
 
-    if (!bookingId || !phone || !reason) {
+    if (phoneEl && phoneEl.value !== phone) phoneEl.value = phone;
+    if (!isValidThaiPhone(phone)) {
+        if(typeof showToast === 'function') showToast('กรุณากรอกเบอร์โทรศัพท์ให้ครบ 10 หลัก (ขึ้นต้นด้วย 0) ค่ะ 😿', 'warning');
+        if(phoneEl) phoneEl.focus();
+        return;
+    }
+
+    if (!bookingId || !reason) {
         console.warn("⚠️ [Client] Cancel validation failed: Missing fields.");
         if(typeof showToast === 'function') showToast('กรุณากรอกข้อมูลให้ครบถ้วน (ต้องกดค้นหาก่อนนะคะ) 😿', 'error');
         return;
@@ -10691,9 +10769,11 @@ async function handleSearchBookingId() {
     const container = document.getElementById('booking-id-container');
     const submitBtn = document.getElementById('btn-confirm-cancel');
 
-    if (!phoneInput || !phoneInput.value || phoneInput.value.length < 9) {
-        if(typeof showToast === 'function') showToast('กรุณากรอกเบอร์โทรศัพท์ให้ถูกต้องค่ะ 😿', 'warning');
-        phoneInput.focus();
+    const cleanPhone = sanitizeThaiPhone(phoneInput ? phoneInput.value : '');
+    if (phoneInput && phoneInput.value !== cleanPhone) phoneInput.value = cleanPhone;
+    if (!isValidThaiPhone(cleanPhone)) {
+        if(typeof showToast === 'function') showToast('กรุณากรอกเบอร์โทรศัพท์ให้ครบ 10 หลัก (ขึ้นต้นด้วย 0) ค่ะ 😿', 'warning');
+        if(phoneInput) phoneInput.focus();
         return;
     }
 
@@ -10703,7 +10783,7 @@ async function handleSearchBookingId() {
     searchBtn.innerHTML = '<span class="spinner" style="width:14px;height:14px;border-width:2px;"></span> ค้นหา...';
     
     try {
-        const res = await searchBookingsByPhoneWithFallback(phoneInput.value);
+        const res = await searchBookingsByPhoneWithFallback(cleanPhone);
         
         if (!res.ok) {
             throw new Error(res.error || 'ไม่สามารถค้นหาข้อมูลได้');
@@ -10781,8 +10861,10 @@ window.handleSearchBookingId = async function() {
     const submitBtn = document.getElementById('btn-confirm-cancel');
 
     // ตรวจสอบเบอร์โทร
-    if (!phoneInput || !phoneInput.value || phoneInput.value.length < 9) {
-        if(typeof showToast === 'function') showToast('กรุณากรอกเบอร์โทรศัพท์ให้ถูกต้องค่ะ 😿', 'warning');
+    const cleanPhone = sanitizeThaiPhone(phoneInput ? phoneInput.value : '');
+    if (phoneInput && phoneInput.value !== cleanPhone) phoneInput.value = cleanPhone;
+    if (!isValidThaiPhone(cleanPhone)) {
+        if(typeof showToast === 'function') showToast('กรุณากรอกเบอร์โทรศัพท์ให้ครบ 10 หลัก (ขึ้นต้นด้วย 0) ค่ะ 😿', 'warning');
         if(phoneInput) phoneInput.focus();
         return;
     }
@@ -10796,7 +10878,7 @@ window.handleSearchBookingId = async function() {
     }
     
     try {
-        const res = await searchBookingsByPhoneWithFallback(phoneInput.value);
+        const res = await searchBookingsByPhoneWithFallback(cleanPhone);
         
         if (!res || !res.ok) {
             throw new Error(res ? res.error : 'ไม่สามารถเชื่อมต่อ Server ได้');
@@ -10865,10 +10947,17 @@ window.submitCancelBooking = async function(event) {
 
     // ดึงค่า
     const bookingId = idEl ? idEl.value : '';
-    const phone = phoneEl ? phoneEl.value : '';
+    const phone = sanitizeThaiPhone(phoneEl ? phoneEl.value : '');
     const reason = reasonEl ? reasonEl.value : '';
 
-    if (!bookingId || !phone || !reason) {
+    if (phoneEl && phoneEl.value !== phone) phoneEl.value = phone;
+    if (!isValidThaiPhone(phone)) {
+        if(typeof showToast === 'function') showToast('กรุณากรอกเบอร์โทรศัพท์ให้ครบ 10 หลัก (ขึ้นต้นด้วย 0) ค่ะ 😿', 'warning');
+        if(phoneEl) phoneEl.focus();
+        return;
+    }
+
+    if (!bookingId || !reason) {
         if(typeof showToast === 'function') showToast('กรุณากรอกข้อมูลให้ครบถ้วน (ต้องกดค้นหาก่อนนะคะ) 😿', 'error');
         return;
     }
@@ -11990,10 +12079,19 @@ window.runSelfTest = window.selfTest;
 
 // Initializer (คงเดิมไว้)
 (function runBoot(){
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initializeApp);
-  } else {
+  const boot = () => {
+    try {
+      wirePhoneInputValidation('booking-phone', 'booking-phone-hint');
+      wirePhoneInputValidation('cancel-phone', 'cancel-phone-hint');
+    } catch (e) {
+      console.warn('wirePhoneInputValidation error:', e);
+    }
     initializeApp();
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
   }
 })();
 

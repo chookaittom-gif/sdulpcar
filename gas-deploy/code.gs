@@ -984,6 +984,11 @@ function createBookingAndBroadcast(payload) {
     return { ok: false, error: 'กรุณาเลือกประเภทรถที่ต้องการจองอย่างน้อย 1 ประเภทค่ะ' };
   }
 
+  const cleanPhone = String(payload.phone || '').replace(/\D/g, '');
+  if (!/^0\d{9}$/.test(cleanPhone)) {
+    return { ok: false, error: 'กรุณากรอกเบอร์โทรศัพท์ให้ครบ 10 หลัก (ขึ้นต้นด้วย 0)' };
+  }
+
   const dateValidation = validateDateRange(
     payload.startDate,
     payload.endDate || payload.startDate,
@@ -1119,7 +1124,7 @@ function createBookingAndBroadcast(payload) {
     setV('bookingId', bookingId);
     setV('status', 'pending');
     setV('name', payload.name);
-    setV('phone', payload.phone ? ("'" + String(payload.phone).replace(/\D/g, '')) : "");
+    setV('phone', "'" + cleanPhone);
     setV('position', payload.position || "-");
     setV('department', payload.department || payload.org || "-");
     setV('email', payload.email || "");
@@ -7413,7 +7418,8 @@ function apiUserCancelBooking(payload) {
     var reason = String(payload.reason || '').trim();
     var noTelegram = payload.noTelegram === true;
 
-    if (!id || inputPhoneRaw.length < 9 || !reason) throw new Error("ข้อมูลไม่ครบ");
+    if (!id || !reason) throw new Error("ข้อมูลไม่ครบ");
+    if (!/^0\d{9}$/.test(inputPhoneRaw)) throw new Error("กรุณากรอกเบอร์โทรศัพท์ให้ครบ 10 หลัก (ขึ้นต้นด้วย 0)");
 
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var sheet = ss.getSheetByName("Data");
@@ -8437,7 +8443,7 @@ function getRealTimeAvailableCount(arg1, arg2, arg3) {
 function apiGetBookingsByPhone(phone) {
   try {
     const searchPhone = String(phone || '').replace(/\D/g, ''); // เก็บเฉพาะตัวเลข
-    if (searchPhone.length < 9) return { ok: false, error: 'เบอร์โทรศัพท์สั้นเกินไปค่ะ' };
+    if (!/^0\d{9}$/.test(searchPhone)) return { ok: false, error: 'กรุณากรอกเบอร์โทรศัพท์ให้ครบ 10 หลัก (ขึ้นต้นด้วย 0) ค่ะ' };
 
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const sh = ss.getSheetByName('Data'); // ใช้ชื่อชีตตาม Config
