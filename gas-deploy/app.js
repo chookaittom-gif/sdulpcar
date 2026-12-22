@@ -4870,6 +4870,20 @@ function wirePhoneInputValidation(inputId, hintId) {
   const hintEl = hintId ? document.getElementById(hintId) : null;
   const sync = () => syncPhoneInputFeedback(inputEl, hintEl);
   inputEl.addEventListener('input', sync);
+  inputEl.addEventListener('paste', (e) => {
+    const clip = e.clipboardData || window.clipboardData;
+    const text = clip && typeof clip.getData === 'function' ? clip.getData('text') : null;
+    if (typeof text !== 'string') return;
+    e.preventDefault();
+    const start = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : inputEl.value.length;
+    const end = typeof inputEl.selectionEnd === 'number' ? inputEl.selectionEnd : inputEl.value.length;
+    const nextRaw = inputEl.value.slice(0, start) + text + inputEl.value.slice(end);
+    inputEl.value = sanitizeThaiPhone(nextRaw);
+    sync();
+  });
+  if (inputEl.form) {
+    inputEl.form.addEventListener('reset', () => setTimeout(sync, 0));
+  }
   sync();
 }
 
