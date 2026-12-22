@@ -3382,6 +3382,82 @@ function isOneWayTripSelected_() {
   return t === 'เฉพาะไปส่ง' || t === 'เฉพาะไปรับ';
 }
 
+function parseTimeToMins_(hhmm) {
+  const m = String(hhmm || '').trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return NaN;
+  const h = Number(m[1]), min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return NaN;
+  return h * 60 + min;
+}
+
+function fmtMinsToHHMM_(mins) {
+  return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+}
+
+function computeOneWayWindow_(tripType, anchorHHMM, oneWayMins) {
+  const tt = String(tripType || '').trim();
+  const anchor = parseTimeToMins_(anchorHHMM);
+  const dur = Number(oneWayMins);
+  if (!Number.isFinite(anchor)) {
+    return { ok: false, code: 'INVALID_TIME', error: 'กรุณาระบุเวลาที่ถูกต้อง' };
+  }
+  if (!Number.isFinite(dur) || dur <= 0) {
+    return { ok: false, code: 'INVALID_DURATION', error: 'กรุณาระบุเวลาเดินทางเที่ยวเดียวมากกว่า 0 นาที' };
+  }
+  const isDropoff = tt === 'เฉพาะไปส่ง';
+  const blockStart = isDropoff ? anchor : (anchor - dur);
+  const blockEnd = isDropoff ? (anchor + 2 * dur) : (anchor + dur);
+  if (blockStart < 0 || blockEnd >= 1440) {
+    return {
+      ok: false,
+      code: 'CROSSES_MIDNIGHT',
+      error: 'ช่วงใช้รถข้ามเที่ยงคืน กรุณาเลือกแบบ "ไป-กลับ" พร้อมระบุวันกลับ'
+    };
+  }
+  const anchorStr = fmtMinsToHHMM_(anchor);
+  const startTime = fmtMinsToHHMM_(blockStart);
+  const endTime = fmtMinsToHHMM_(blockEnd);
+  const summaryText = isDropoff
+    ? `ถึงปลายทางประมาณ ${fmtMinsToHHMM_(anchor + dur)} · ใช้รถ ${startTime}–${endTime}`
+    : `รถออกประมาณ ${startTime} · ใช้รถ ${startTime}–${endTime}`;
+  return { ok: true, anchorHHMM: anchorStr, startTime, endTime, summaryText };
+}
+
+function parseOneWayAnchorTime_(tripType, reason) {
+  const tt = String(tripType || '').trim();
+  if (tt !== 'เฉพาะไปส่ง' && tt !== 'เฉพาะไปรับ') return '';
+  const re = tt === 'เฉพาะไปส่ง' ? /ไปส่ง\s*(\d{1,2}:\d{2})/ : /นัดรับ\s*(\d{1,2}:\d{2})/;
+  const m = String(reason || '').match(re);
+  if (!m) return '';
+  const mins = parseTimeToMins_(m[1]);
+  return Number.isFinite(mins) ? fmtMinsToHHMM_(mins) : '';
+}
+
+function formatOneWayTimeSummary_(booking) {
+  const tt = String(booking?.tripType || '').trim();
+  const anchor = parseOneWayAnchorTime_(tt, booking?.reason || booking?.note || '');
+  if (!anchor) return '';
+  const sMins = parseTimeToMins_(booking?.startTime);
+  const eMins = parseTimeToMins_(booking?.endTime);
+  const st = Number.isFinite(sMins) ? fmtMinsToHHMM_(sMins) : String(booking?.startTime || '-').trim();
+  const et = Number.isFinite(eMins) ? fmtMinsToHHMM_(eMins) : String(booking?.endTime || '-').trim();
+  return tt === 'เฉพาะไปส่ง'
+    ? `➡️ ไปส่ง ออก ${anchor} (ใช้รถ ${st}–${et})`
+    : `⬅️ นัดรับ ${anchor} (ใช้รถ ${st}–${et})`;
+}
+
+function appendOneWayReasonTag_(reason, tripType, anchorHHMM) {
+  const tt = String(tripType || '').trim();
+  if (tt !== 'เฉพาะไปส่ง' && tt !== 'เฉพาะไปรับ') return String(reason || '').trim();
+  const tag = (tt === 'เฉพาะไปส่ง' ? 'ไปส่ง ' : 'นัดรับ ') + anchorHHMM;
+  const base = String(reason || '').trim();
+  if (!base) return tag;
+  if (/(?:ไปส่ง|นัดรับ)\s*\d{1,2}:\d{2}/.test(base)) {
+    return base.replace(/(?:ไปส่ง|นัดรับ)\s*\d{1,2}:\d{2}/, tag);
+  }
+  return `${base} · ${tag}`;
+}
+
 function syncReturnDateMin() {
   const startEl = document.getElementById('booking-date');
   const returnEl = document.getElementById('return-date');
@@ -3642,6 +3718,10 @@ function wireBookingFormSubmit() {
     if (form.dataset.vbIsProcessing === 'true') {
       console.warn('🚫 Double submit blocked.');
       return;
+    }
+
+    if (isOneWayTripSelected_() && typeof window.syncOneWayBookingTime_ === 'function') {
+      window.syncOneWayBookingTime_(false);
     }
 
     if (!form.checkValidity()) {
@@ -4269,7 +4349,7 @@ function renderCalendar(year, month) {
                 const tooltipData = {
                     type: typeText,
                     proj: projText,
-                    time: `${String(ev?.startTime || '-')} - ${String(ev?.endTime || '-')}`,
+                    time: formatOneWayTimeSummary_(ev) || `${String(ev?.startTime || '-')} - ${String(ev?.endTime || '-')}`,
                     place: String(ev?.place || ev?.destination || '-'),
                     status: statusKey,
                     blockName: String(ev?.blockName || ev?.name || ev?.driver || ev?.plate || ev?.vehicle || '-'),
@@ -4596,7 +4676,7 @@ function showDayBookings(dateStr) {
                 <div style="flex:1;">
                   <div style="font-weight:700; color:#1e293b; font-size:0.95rem; margin-bottom:4px; line-height:1.4;">${titleText}</div>
                   <div style="font-size:0.85rem; color:#64748b; margin-top:2px; display:flex; gap:6px; align-items:center;">
-                    <span>${iconHtml}</span> <span>${escapeHtml(booking.startTime || '00:00')} - ${escapeHtml(booking.endTime || '23:59')}</span>
+                    <span>${iconHtml}</span> <span>${escapeHtml(formatOneWayTimeSummary_(booking) || `${booking.startTime || '00:00'} - ${booking.endTime || '23:59'}`)}</span>
                   </div>
                   ${placeHtml ? `<div style="font-size:0.85rem; color:#64748b; margin-top:2px;">${placeHtml}</div>` : ''}
                 </div>
@@ -4722,7 +4802,7 @@ function createBookingItem(booking) {
                 ${extraBadgesHtml}
                 ${projectHtml}
                 <div class="booking-info" style="font-size:0.85rem; color:#475569; display:flex; flex-direction:column; gap:2px;">
-                    <div>🕒 <span style="font-weight:600;">${escapeHtml(startTime)} - ${escapeHtml(endTime)}</span></div>
+                    <div>🕒 <span style="font-weight:600;">${escapeHtml(formatOneWayTimeSummary_(booking) || `${startTime} - ${endTime}`)}</span></div>
                     <div>📍 <span style="font-weight:600; color:#2563eb;">${escapeHtml(placeText)}</span></div>
                 </div>
             </div>
@@ -4976,6 +5056,25 @@ function prepareBookingPayload(form) {
   payload.endDate   = isOneWayTripSelected_()
     ? payload.startDate
     : (toISODate('return-date') || payload.startDate);
+
+  if (isOneWayTripSelected_()) {
+    const anchorEl = document.getElementById('booking-oneway-time');
+    const anchorVal = anchorEl ? anchorEl.value.trim() : '';
+    const durMins = typeof window.getOneWayDurationMins_ === 'function' ? window.getOneWayDurationMins_() : 60;
+    const calc = computeOneWayWindow_(payload.tripType, anchorVal, durMins);
+    if (!calc.ok) {
+      if (anchorEl) {
+        anchorEl.setCustomValidity(calc.error);
+        if (typeof anchorEl.reportValidity === 'function') anchorEl.reportValidity();
+        if (typeof anchorEl.focus === 'function') anchorEl.focus();
+      }
+      throw new Error(calc.error);
+    }
+    if (anchorEl) anchorEl.setCustomValidity('');
+    payload.startTime = calc.startTime;
+    payload.endTime = calc.endTime;
+    payload.reason = appendOneWayReasonTag_(payload.reason, payload.tripType, calc.anchorHHMM);
+  }
 
   // 6. Car Type
   const typesChecked = Array.from(document.querySelectorAll('input[name="carTypeSelect"]:checked')).map(el => el.value);
@@ -5239,6 +5338,13 @@ function showBookingForm(initialData) {
           submitBtn.textContent = 'ยืนยันการจอง';
           submitBtn.dataset.originalText = 'ยืนยันการจอง';
         }
+        const oneWayTimeEl = document.getElementById('booking-oneway-time');
+        if (oneWayTimeEl) oneWayTimeEl.setCustomValidity('');
+        const oneWaySummaryEl = document.getElementById('booking-oneway-summary');
+        if (oneWaySummaryEl) {
+          oneWaySummaryEl.textContent = '';
+          oneWaySummaryEl.classList.remove('is-error');
+        }
          }
 
     function getVehicleCountEl_() {
@@ -5305,11 +5411,20 @@ function setupTripTypeControls(initialTripType) {
   if (!selector) return;
 
   const dtCard = document.getElementById('booking-datetime-card');
+  const returnSubgroup = document.getElementById('return-dt-subgroup');
   const returnDateField = document.getElementById('return-date-field');
   const bookingDateEl = document.getElementById('booking-date');
   const returnDateEl = document.getElementById('return-date');
+  const startField = document.getElementById('booking-start-field');
   const startTimeEl = document.getElementById('booking-start');
   const endTimeEl = document.getElementById('booking-end');
+  const oneWayTimeField = document.getElementById('booking-oneway-time-field');
+  const oneWayTimeLabel = document.getElementById('booking-oneway-time-label');
+  const oneWayTimeEl = document.getElementById('booking-oneway-time');
+  const oneWaySummaryEl = document.getElementById('booking-oneway-summary');
+  const oneWayCustomWrap = document.getElementById('booking-oneway-custom-wrap');
+  const oneWayCustomHoursEl = document.getElementById('booking-oneway-custom-hours');
+  const oneWayCustomMinsEl = document.getElementById('booking-oneway-custom-mins');
   const dateLabel = document.getElementById('booking-date-label');
   const startLabel = document.getElementById('booking-start-label');
   const endLabel = document.getElementById('booking-end-label');
@@ -5324,6 +5439,18 @@ function setupTripTypeControls(initialTripType) {
   };
   const isOneWay = (t) => t === 'เฉพาะไปส่ง' || t === 'เฉพาะไปรับ';
 
+  const getOneWayDurationMins = () => {
+    const activeBtn = oneWayQuickWrap ? oneWayQuickWrap.querySelector('[data-oneway-mins].active') : null;
+    const raw = activeBtn ? String(activeBtn.dataset.onewayMins || '60') : '60';
+    if (raw === 'custom') {
+      const h = Math.max(0, Number(oneWayCustomHoursEl?.value || 0));
+      const m = Math.max(0, Number(oneWayCustomMinsEl?.value || 0));
+      return h * 60 + m;
+    }
+    return Number(raw) || 60;
+  };
+  window.getOneWayDurationMins_ = getOneWayDurationMins;
+
   const syncReturnDateToStart = () => {
     if (!bookingDateEl || !returnDateEl || !isOneWay(getCurrentTripType())) return;
     returnDateEl.value = bookingDateEl.value || '';
@@ -5331,27 +5458,55 @@ function setupTripTypeControls(initialTripType) {
     else delete returnDateEl.dataset.iso;
   };
 
-  const addMinutesToTime = (hhmm, minsToAdd) => {
-    const m = String(hhmm || '').trim().match(/^(\d{1,2}):(\d{2})/);
-    if (!m) return '';
-    const total = Math.min(23 * 60 + 59, Number(m[1]) * 60 + Number(m[2]) + Number(minsToAdd || 60));
-    return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+  const syncOneWayTimes = (triggerReload) => {
+    const tripType = getCurrentTripType();
+    if (!isOneWay(tripType) || !oneWayTimeEl) return;
+    const anchor = String(oneWayTimeEl.value || '').trim();
+    if (!anchor) {
+      if (startTimeEl) startTimeEl.value = '';
+      if (endTimeEl) endTimeEl.value = '';
+      oneWayTimeEl.setCustomValidity('');
+      if (oneWaySummaryEl) {
+        oneWaySummaryEl.textContent = '';
+        oneWaySummaryEl.classList.remove('is-error');
+        oneWaySummaryEl.classList.add('hidden');
+      }
+      if (triggerReload && typeof loadAvailableVehicles === 'function') loadAvailableVehicles(false);
+      return;
+    }
+    const calc = computeOneWayWindow_(tripType, anchor, getOneWayDurationMins());
+    if (!calc.ok) {
+      if (startTimeEl) startTimeEl.value = '';
+      if (endTimeEl) endTimeEl.value = '';
+      oneWayTimeEl.setCustomValidity(calc.error);
+      if (oneWaySummaryEl) {
+        oneWaySummaryEl.textContent = `⛔ ${calc.error}`;
+        oneWaySummaryEl.classList.add('is-error');
+        oneWaySummaryEl.classList.remove('hidden');
+      }
+      if (triggerReload && typeof loadAvailableVehicles === 'function') loadAvailableVehicles(false);
+      return;
+    }
+    if (startTimeEl) startTimeEl.value = calc.startTime;
+    if (endTimeEl) endTimeEl.value = calc.endTime;
+    oneWayTimeEl.setCustomValidity('');
+    if (oneWaySummaryEl) {
+      oneWaySummaryEl.textContent = calc.summaryText;
+      oneWaySummaryEl.classList.remove('is-error');
+      oneWaySummaryEl.classList.remove('hidden');
+    }
+    if (triggerReload && typeof loadAvailableVehicles === 'function') loadAvailableVehicles(false);
   };
+  window.syncOneWayBookingTime_ = syncOneWayTimes;
 
-  const applyOneWayDuration = (mins, triggerReload) => {
-    if (!startTimeEl || !endTimeEl) return;
+  const setOneWayDurationActive = (val, triggerReload) => {
     if (oneWayQuickWrap) {
       oneWayQuickWrap.querySelectorAll('[data-oneway-mins]').forEach(btn => {
-        btn.classList.toggle('active', Number(btn.dataset.onewayMins) === Number(mins));
+        btn.classList.toggle('active', String(btn.dataset.onewayMins) === String(val));
       });
     }
-    if (!startTimeEl.value) return;
-    const computed = addMinutesToTime(startTimeEl.value, mins);
-    if (computed) {
-      endTimeEl.value = computed;
-      endTimeEl.dataset.manualEdit = 'false';
-      if (triggerReload && typeof loadAvailableVehicles === 'function') loadAvailableVehicles(false);
-    }
+    if (oneWayCustomWrap) oneWayCustomWrap.classList.toggle('hidden', String(val) !== 'custom');
+    syncOneWayTimes(triggerReload);
   };
 
   const applyTripTypeUI = (tripType, triggerReload) => {
@@ -5364,18 +5519,32 @@ function setupTripTypeControls(initialTripType) {
     });
 
     if (dtCard) dtCard.classList.toggle('one-way-mode', oneWay);
+    if (startField) startField.classList.toggle('hidden', oneWay);
+    if (oneWayTimeField) oneWayTimeField.classList.toggle('hidden', !oneWay);
+    if (returnSubgroup) returnSubgroup.classList.toggle('hidden', oneWay);
     if (returnDateField) returnDateField.classList.toggle('hidden', oneWay);
-    if (returnDateEl) returnDateEl.required = !oneWay;
     if (roundTripQuickWrap) roundTripQuickWrap.classList.toggle('hidden', oneWay);
     if (oneWayQuickWrap) oneWayQuickWrap.classList.toggle('hidden', !oneWay);
+    if (oneWaySummaryEl && !oneWay) {
+      oneWaySummaryEl.classList.add('hidden');
+      oneWaySummaryEl.classList.remove('is-error');
+      oneWaySummaryEl.textContent = '';
+    }
+
+    if (returnDateEl) returnDateEl.required = !oneWay;
+    if (startTimeEl) startTimeEl.required = !oneWay;
+    if (endTimeEl) endTimeEl.required = !oneWay;
+    if (oneWayTimeEl) {
+      oneWayTimeEl.required = oneWay;
+      if (!oneWay) oneWayTimeEl.setCustomValidity('');
+    }
 
     if (dateLabel) dateLabel.textContent = oneWay ? 'วันที่เดินทาง *' : 'วันที่ไป *';
-    if (startLabel) startLabel.innerHTML = oneWay
-      ? 'เวลาเริ่ม * <span class="label-hint">(เช่น 09:00)</span>'
-      : 'เวลาไป * <span class="label-hint">(เช่น 08:30)</span>';
-    if (endLabel) endLabel.innerHTML = oneWay
-      ? 'เวลาสิ้นสุด * <span class="label-hint">(โดยประมาณ)</span>'
-      : 'เวลากลับ * <span class="label-hint">(เช่น 16:30)</span>';
+    if (startLabel) startLabel.innerHTML = 'เวลาไป * <span class="label-hint">(เช่น 08:30)</span>';
+    if (endLabel) endLabel.innerHTML = 'เวลากลับ * <span class="label-hint">(เช่น 16:30)</span>';
+    if (oneWayTimeLabel) {
+      oneWayTimeLabel.textContent = tripType === 'เฉพาะไปรับ' ? 'เวลานัดรับที่ปลายทาง *' : 'เวลาออกรถ *';
+    }
     if (destLabel) {
       destLabel.textContent = tripType === 'เฉพาะไปส่ง'
         ? 'สถานที่ไปส่ง *'
@@ -5389,12 +5558,10 @@ function setupTripTypeControls(initialTripType) {
 
     if (oneWay) {
       syncReturnDateToStart();
-      if (startTimeEl && startTimeEl.value && endTimeEl && (!endTimeEl.value || endTimeEl.dataset.manualEdit !== 'true')) {
-        const activeBtn = oneWayQuickWrap ? oneWayQuickWrap.querySelector('[data-oneway-mins].active') : null;
-        applyOneWayDuration(activeBtn ? Number(activeBtn.dataset.onewayMins) : 60, false);
-      }
+      syncOneWayTimes(triggerReload);
+    } else if (triggerReload && typeof loadAvailableVehicles === 'function') {
+      loadAvailableVehicles(false);
     }
-    if (triggerReload && typeof loadAvailableVehicles === 'function') loadAvailableVehicles(false);
   };
 
   if (!selector.dataset.wired) {
@@ -5408,24 +5575,33 @@ function setupTripTypeControls(initialTripType) {
       bookingDateEl.addEventListener('change', syncReturnDateToStart);
       bookingDateEl.addEventListener('input', syncReturnDateToStart);
     }
-    if (startTimeEl) {
-      startTimeEl.addEventListener('change', () => {
-        if (!isOneWay(getCurrentTripType())) return;
-        if (endTimeEl && endTimeEl.dataset.manualEdit === 'true' && endTimeEl.value > startTimeEl.value) return;
-        const activeBtn = oneWayQuickWrap ? oneWayQuickWrap.querySelector('[data-oneway-mins].active') : null;
-        applyOneWayDuration(activeBtn ? Number(activeBtn.dataset.onewayMins) : 60, true);
-      });
+    if (oneWayTimeEl) {
+      oneWayTimeEl.addEventListener('input', () => syncOneWayTimes(false));
+      oneWayTimeEl.addEventListener('change', () => syncOneWayTimes(true));
     }
-    if (endTimeEl) endTimeEl.addEventListener('input', () => { endTimeEl.dataset.manualEdit = 'true'; });
+    if (oneWayCustomHoursEl) {
+      oneWayCustomHoursEl.addEventListener('input', () => syncOneWayTimes(false));
+      oneWayCustomHoursEl.addEventListener('change', () => syncOneWayTimes(true));
+    }
+    if (oneWayCustomMinsEl) {
+      oneWayCustomMinsEl.addEventListener('input', () => syncOneWayTimes(false));
+      oneWayCustomMinsEl.addEventListener('change', () => syncOneWayTimes(true));
+    }
     if (oneWayQuickWrap) {
       oneWayQuickWrap.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-oneway-mins]');
-        if (btn) applyOneWayDuration(Number(btn.dataset.onewayMins || 60), true);
+        if (btn) setOneWayDurationActive(String(btn.dataset.onewayMins || '60'), true);
       });
     }
   }
 
-  if (endTimeEl) endTimeEl.dataset.manualEdit = 'false';
+  if (oneWayCustomWrap) oneWayCustomWrap.classList.add('hidden');
+  if (oneWayQuickWrap) {
+    oneWayQuickWrap.querySelectorAll('[data-oneway-mins]').forEach(btn => {
+      btn.classList.toggle('active', String(btn.dataset.onewayMins) === '60');
+    });
+  }
+  if (oneWayTimeEl) oneWayTimeEl.setCustomValidity('');
   const normalizedInit = (initialTripType === 'เฉพาะไปส่ง' || initialTripType === 'เฉพาะไปรับ') ? initialTripType : 'ไป-กลับ';
   applyTripTypeUI(normalizedInit, false);
 }
@@ -6494,6 +6670,14 @@ function renderActivityDetailsContent(b) {
     </div>
 
     <div class="bx-detail-grid">
+      ${formatOneWayTimeSummary_(b) ? `
+      <div class="bx-detail-item" style="grid-column: 1 / -1;">
+        <div class="bx-icon-box" style="color:#4f46e5; background:#eef2ff;">📅</div>
+        <div class="bx-detail-text">
+          <span class="bx-label">วันเวลาเดินทาง</span>
+          <span class="bx-value">${dStart}<br><span style="font-size:0.9em; color:#3730a3;">${escapeHtml(formatOneWayTimeSummary_(b))}</span></span>
+        </div>
+      </div>` : `
       <div class="bx-detail-item">
         <div class="bx-icon-box" style="color:#8b5cf6; background:#f5f3ff;">📅</div>
         <div class="bx-detail-text">
@@ -6507,7 +6691,7 @@ function renderActivityDetailsContent(b) {
           <span class="bx-label">${statusKey === 'driver_block' || statusKey === 'vehicle_block' ? 'วันสิ้นสุด' : 'วันเดินทางกลับ'}</span>
           <span class="bx-value">${dEnd}<br><span style="font-size:0.9em; color:#64748b;">${fmtT(b.endTime)}</span></span>
         </div>
-      </div>
+      </div>`}
 
       ${(statusKey !== 'driver_block' && statusKey !== 'vehicle_block') ? `
       <div class="bx-detail-item">
@@ -7669,7 +7853,9 @@ window.openAssignmentModal = async function (bookingId) {
           <div class="info-item" style="margin-bottom: 12px;">
             <span class="info-label" style="display: block; color: var(--gray-dark); font-size: 0.85rem; font-weight: 700;">📅 วันเวลาเดินทาง</span>
             <span class="info-value" style="display: block; margin-top: 2px;">
-              ${safeEscape(fmt(b.startDate))} ${b.startTime} ถึง ${safeEscape(fmt(b.endDate))} ${b.endTime}
+              ${formatOneWayTimeSummary_(b)
+                ? `${safeEscape(fmt(b.startDate))} · ${safeEscape(formatOneWayTimeSummary_(b))}`
+                : `${safeEscape(fmt(b.startDate))} ${b.startTime} ถึง ${safeEscape(fmt(b.endDate))} ${b.endTime}`}
             </span>
             <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:6px;">
               <span class="booking-badge-trip">🧭 ${safeEscape(String(b.tripType || 'ไป-กลับ').trim() || 'ไป-กลับ')}</span>
@@ -9481,7 +9667,8 @@ function renderBookingsTable(bookings, tbodyId, type) {
 
     var tltpType = jobType || 'ไม่ระบุ';
     var tltpProj = projText || 'ไม่ระบุ';
-    var tltpTime = (b.startTime || '-') + ' - ' + (b.endTime || '-');
+    var oneWaySummary = formatOneWayTimeSummary_(b);
+    var tltpTime = oneWaySummary || ((b.startTime || '-') + ' - ' + (b.endTime || '-'));
     var fullTooltip = 'งาน: ' + tltpType + '\nโครงการ: ' + tltpProj + '\nเวลา: ' + tltpTime;
 
     var chipHtml = jobType 
@@ -9572,30 +9759,39 @@ function renderBookingsTable(bookings, tbodyId, type) {
       ? '<span style="color:#991b1b; background:#fee2e2; padding:2px 6px; border-radius:5px; font-size:0.75rem; font-weight:800;" title="' + esc(b.dateError) + '">⚠ วันที่ไม่ถูกต้อง</span>'
       : '';
 
-    var desktopDateHtml =
-      '<div class="desktop-only vberry-dt val-block" style="display:flex; flex-direction:column; gap:6px; min-width:0;">' +
-        '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
-          '<span style="color:#10b981; font-weight:800;">ไป:</span>' +
-          '<span style="font-weight:600; white-space:nowrap;">' + esc(startP.date) + '</span>' +
-          (startP.time ? '<span style="color:#475569; font-size:0.9em; white-space:nowrap;">⏰ ' + esc(startP.time) + '</span>' : '') +
-        '</div>' +
-        '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
-          endLabel +
-          '<span style="font-weight:600; white-space:nowrap;">' + esc(endP.date) + '</span>' +
-          (endP.time ? '<span style="color:#475569; font-size:0.9em; white-space:nowrap;">⏰ ' + esc(endP.time) + '</span>' : '') +
-          actualBadge + dateWarning +
-        '</div>' +
-      '</div>';
+    var desktopDateHtml = oneWaySummary
+      ? '<div class="desktop-only vberry-dt val-block" style="display:flex; flex-direction:column; gap:4px; min-width:0;">' +
+          '<div style="font-weight:600; white-space:nowrap;">' + esc(startP.date) + dateWarning + '</div>' +
+          '<div style="color:#3730a3; font-size:0.86em; font-weight:600; line-height:1.35;">' + esc(oneWaySummary) + '</div>' +
+        '</div>'
+      : '<div class="desktop-only vberry-dt val-block" style="display:flex; flex-direction:column; gap:6px; min-width:0;">' +
+          '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
+            '<span style="color:#10b981; font-weight:800;">ไป:</span>' +
+            '<span style="font-weight:600; white-space:nowrap;">' + esc(startP.date) + '</span>' +
+            (startP.time ? '<span style="color:#475569; font-size:0.9em; white-space:nowrap;">⏰ ' + esc(startP.time) + '</span>' : '') +
+          '</div>' +
+          '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
+            endLabel +
+            '<span style="font-weight:600; white-space:nowrap;">' + esc(endP.date) + '</span>' +
+            (endP.time ? '<span style="color:#475569; font-size:0.9em; white-space:nowrap;">⏰ ' + esc(endP.time) + '</span>' : '') +
+            actualBadge + dateWarning +
+          '</div>' +
+        '</div>';
 
-    var mobileDateHtml =
-      '<div class="mobile-only val-block" style="font-size:0.9rem; line-height:1.4; color:#334155; display:flex; flex-wrap:wrap; align-items:center; gap:6px;">' +
-         '<span style="color:#10b981; font-weight:800;">ไป</span>' +
-         '<span style="font-weight:600; white-space:nowrap;">' + esc(sDateShort) + sTimePad + '</span>' +
-         '<span style="color:#94a3b8; font-weight:800;">→</span>' +
-         mEndLabel +
-         '<span style="font-weight:600; white-space:nowrap;">' + esc(eDateShort) + eTimePad + '</span>' +
-         dateWarning +
-      '</div>';
+    var mobileDateHtml = oneWaySummary
+      ? '<div class="mobile-only val-block" style="font-size:0.9rem; line-height:1.4; color:#334155; display:flex; flex-wrap:wrap; align-items:center; gap:6px;">' +
+           '<span style="font-weight:600; white-space:nowrap;">' + esc(sDateShort) + '</span>' +
+           '<span style="color:#3730a3; font-weight:600;">' + esc(oneWaySummary) + '</span>' +
+           dateWarning +
+        '</div>'
+      : '<div class="mobile-only val-block" style="font-size:0.9rem; line-height:1.4; color:#334155; display:flex; flex-wrap:wrap; align-items:center; gap:6px;">' +
+           '<span style="color:#10b981; font-weight:800;">ไป</span>' +
+           '<span style="font-weight:600; white-space:nowrap;">' + esc(sDateShort) + sTimePad + '</span>' +
+           '<span style="color:#94a3b8; font-weight:800;">→</span>' +
+           mEndLabel +
+           '<span style="font-weight:600; white-space:nowrap;">' + esc(eDateShort) + eTimePad + '</span>' +
+           dateWarning +
+        '</div>';
 
     var dateHtml = desktopDateHtml + mobileDateHtml;
 

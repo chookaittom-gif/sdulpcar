@@ -2597,13 +2597,40 @@ function buildBookingStatusMessage(rowObj, statusKey, reasonFromPayload) {
 
   var eventMeta = eventMetaMap[eventKey] || eventMetaMap.new_booking;
   var statusMeta = statusLabelMap[statusKeyForLabel] || statusLabelMap.pending;
+  function formatOneWayTelegramLine_(tripTypeRaw, reasonText, startTime, endTime) {
+    var tt = cleanText(tripTypeRaw, '');
+    if (tt !== 'เฉพาะไปส่ง' && tt !== 'เฉพาะไปรับ') return '';
+    var txt = cleanText(reasonText, '');
+    var re = tt === 'เฉพาะไปส่ง' ? /ไปส่ง\s*(\d{1,2}:\d{2})/ : /นัดรับ\s*(\d{1,2}:\d{2})/;
+    var m = txt.match(re);
+    if (!m) return '';
+    var padT = function(v) {
+      var p = String(v || '').replace('น.', '').trim().split(':');
+      return p.length >= 2 ? ('0' + p[0]).slice(-2) + ':' + ('0' + p[1]).slice(-2) : String(v || '');
+    };
+    var anchor = padT(m[1]);
+    var ts = padT(startTime);
+    var te = padT(endTime);
+    return tt === 'เฉพาะไปส่ง'
+      ? ('➡️ ไปส่ง ออก ' + anchor + ' (ใช้รถ ' + ts + '–' + te + ')')
+      : ('⬅️ นัดรับ ' + anchor + ' (ใช้รถ ' + ts + '–' + te + ')');
+  }
+
   var normalizedStartDate = sDateObj || sDateRaw;
   var normalizedEndDate = eDateObj || eDateRaw || sDateObj || sDateRaw;
   var normalizedStartTime = cleanText(sTime, '00:00');
   var normalizedEndTime = cleanText(eTime, '00:00');
-  var timeBlockText = (typeof buildTimeBlock_ === 'function')
-    ? buildTimeBlock_(normalizedStartDate, normalizedEndDate, normalizedStartTime, normalizedEndTime, isoStart)
-    : ('ไป: ' + cleanText(sDateTH, 'ไม่ระบุ') + ' ' + normalizedStartTime + ' น.\nกลับ: ' + cleanText(eDateTH, cleanText(sDateTH, 'ไม่ระบุ')) + ' ' + normalizedEndTime + ' น.');
+  var oneWayLine = formatOneWayTelegramLine_(
+    getV(['รูปแบบการเดินทาง', 'tripType', 'ประเภทการเดินทาง']),
+    String(rawNote || '') + '\n' + String(getV(['Reason', 'reason']) || ''),
+    normalizedStartTime,
+    normalizedEndTime
+  );
+  var timeBlockText = oneWayLine
+    ? ('วันที่: ' + cleanText(sDateTH, 'ไม่ระบุ') + '\n' + oneWayLine)
+    : ((typeof buildTimeBlock_ === 'function')
+      ? buildTimeBlock_(normalizedStartDate, normalizedEndDate, normalizedStartTime, normalizedEndTime, isoStart)
+      : ('ไป: ' + cleanText(sDateTH, 'ไม่ระบุ') + ' ' + normalizedStartTime + ' น.\nกลับ: ' + cleanText(eDateTH, cleanText(sDateTH, 'ไม่ระบุ')) + ' ' + normalizedEndTime + ' น.'));
 
   var lines = [];
   lines.push('<b>' + eventMeta.icon + ' แจ้งเตือนการจองยานพาหนะ (' + eventMeta.title + ')</b>');
