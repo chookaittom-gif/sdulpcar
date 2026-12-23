@@ -6820,8 +6820,8 @@ function renderActivityDetailsContent(b) {
       }
     }
 
-    if (isGuest && ['pending', 'approved', 'driver_special_approved'].includes(statusKey)) {
-      btns += `<button class="btn bx-btn bx-btn-cancel" style="flex:1 1 auto;" onclick="openCancelModalFromDetail('${id}', '${escapeHtml(b.phone)}')">ยกเลิกจอง</button>`;
+    if ((isGuest || isAdminLevel) && ['pending', 'approved', 'driver_special_approved'].includes(statusKey)) {
+      btns += `<button type="button" class="btn bx-btn bx-btn-cancel" style="flex:1 1 auto;" onclick="openCancelModalFromDetail('${id}', '${escapeHtml(b.phone)}')">ยกเลิกจอง</button>`;
     }
   }
 
@@ -7432,7 +7432,7 @@ function wireVehicleCountAutoClampOnce() {
 }
 
     
-    const LOGIN_SESSION_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+    const LOGIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
     let loginSessionTimeoutId = null;
 
     function handleLogout(isForced) {
@@ -7466,7 +7466,7 @@ function wireVehicleCountAutoClampOnce() {
                 })
                 .logoutUser();
         } else {
-             showToast('หมดเวลาการใช้งาน (6 ชั่วโมง) กรุณาเข้าสู่ระบบใหม่ค่ะ ⏳', 'warning');
+             showToast('หมดเวลาการใช้งาน (8 ชั่วโมง) กรุณาเข้าสู่ระบบใหม่ค่ะ ⏳', 'warning');
         }
     }
 
@@ -7601,18 +7601,21 @@ setInterval(() => {
     } catch (e) {}
 }, 60000);
 
-/* ANCHOR: SESSION MANAGER (6 Hours Timeout) */
+/* ANCHOR: SESSION MANAGER (8 Hours Timeout) */
 function getLoginSessionExpiresAt(session) {
     let localUser = session || null;
     if (!localUser) {
         try { localUser = JSON.parse(localStorage.getItem('vb_current_user')); } catch (e) {}
     }
 
+    const loginAt = Number((localUser && localUser.loginAt) || localStorage.getItem('vb_login_ts'));
     const storedExpiresAt = Number(localUser && localUser.expiresAt);
-    if (storedExpiresAt) return storedExpiresAt;
 
-    const lastLogin = Number(localStorage.getItem('vb_login_ts'));
-    return lastLogin ? lastLogin + LOGIN_SESSION_TTL_MS : 0;
+    if (loginAt) {
+        return Math.max(storedExpiresAt || 0, loginAt + LOGIN_SESSION_TTL_MS);
+    }
+
+    return storedExpiresAt || 0;
 }
 
 function scheduleLoginSessionAutoLogout(session) {
@@ -7635,7 +7638,7 @@ function checkSessionTimeout() {
     
     if (expiresAt) {
         if (Date.now() >= expiresAt) {
-            console.warn('⏳ Session expired (> 6 hours). Logging out...');
+            console.warn('⏳ Session expired (> 8 hours). Logging out...');
             handleLogout(true);
             return false;
         }
