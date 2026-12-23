@@ -4295,8 +4295,12 @@ footer.footer .developer {
         flex: 1 1 calc(50% - 10px) !important;
         min-width: 0 !important;
         max-width: 100% !important;
+        height: auto !important;
         min-height: 44px !important;
-        padding: 0 10px !important;
+        padding: 8px 10px !important;
+        white-space: normal !important;
+        line-height: 1.2 !important;
+        text-align: center !important;
         font-size: 0.88rem !important;
     }
 }

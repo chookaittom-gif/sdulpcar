@@ -7613,7 +7613,7 @@ function getLoginSessionExpiresAt(session) {
     const storedExpiresAt = Number(localUser && localUser.expiresAt);
 
     if (loginAt) {
-        return Math.max(storedExpiresAt || 0, loginAt + LOGIN_SESSION_TTL_MS);
+        return loginAt + LOGIN_SESSION_TTL_MS;
     }
 
     return storedExpiresAt || 0;
