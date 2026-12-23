@@ -11208,7 +11208,7 @@ window.submitCancelBooking = async function(event) {
         
         // รีโหลดหน้า (ทั้งปฏิทินและตารางรายการ)
         if (typeof refreshBookingUiAfterMutation === 'function') {
-            await refreshBookingUiAfterMutation({ forceSync: true });
+            await refreshBookingUiAfterMutation({ forceSync: true, reloadCounters: true });
         } else {
             if (typeof window.loadBookingsView === 'function') window.loadBookingsView();
             if (typeof window.updateCounters === 'function') window.updateCounters();
