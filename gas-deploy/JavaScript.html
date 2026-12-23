@@ -6817,7 +6817,6 @@ function renderActivityDetailsContent(b) {
 
       if (isAdminLevel) {
         btns += `<button class="btn btn-warning bx-btn" style="flex:1 1 auto; color:white;" onclick="openAssignmentAndCloseDetails('${id}', event)">🔄 เปลี่ยนรถ/คนขับ</button>`;
-        btns += `<button class="btn btn-danger bx-btn" style="flex:1 1 auto;" onclick="openRejectAndCloseDetails('${id}', event)">⛔ ยกเลิกงาน</button>`;
       }
     }
 
@@ -11208,9 +11207,13 @@ window.submitCancelBooking = async function(event) {
         // ปิด Modal
         if (typeof window.closeCancelForm === 'function') window.closeCancelForm();
         
-        // รีโหลดหน้า
-        if (typeof window.loadBookingsView === 'function') window.loadBookingsView();
-        if (typeof window.updateCounters === 'function') window.updateCounters();
+        // รีโหลดหน้า (ทั้งปฏิทินและตารางรายการ)
+        if (typeof refreshBookingUiAfterMutation === 'function') {
+            await refreshBookingUiAfterMutation({ forceSync: true });
+        } else {
+            if (typeof window.loadBookingsView === 'function') window.loadBookingsView();
+            if (typeof window.updateCounters === 'function') window.updateCounters();
+        }
 
     } catch (err) {
         console.error(err);
