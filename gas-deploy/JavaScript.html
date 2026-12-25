@@ -520,11 +520,20 @@ function getVehicleIcon(vehicleType) {
         console.log(`📇 Reindexed ${bookingsById.size} bookings`);
     }
 
+    function isAdminRole_() {
+        var user = (typeof window !== 'undefined' && window.currentUser)
+            ? window.currentUser
+            : (typeof currentUser !== 'undefined' ? currentUser : null);
+        if (!user || user.isLoggedIn === false) return false;
+        var role = String(user.role || user.Role || '').toLowerCase().trim();
+        return role === 'admin' || role === 'admindriver' || role === 'admin_driver';
+    }
+
 function updateCounters() {
     console.log("📊 Updating counters...");
     const arr = window.allBookingsData || [];
 
-    const counts = { approved: 0, pending: 0, rejected: 0, cancelled: 0, driver_special_approved: 0, blocks: 0, other: 0 };
+    const counts = { approved: 0, pending: 0, unassignedPending: 0, rejected: 0, cancelled: 0, driver_special_approved: 0, blocks: 0, other: 0 };
 
     arr.forEach(booking => {
         const statusKey = normalizeClientStatus(booking?.status || 'pending');
@@ -533,6 +542,14 @@ function updateCounters() {
             counts.blocks++;
         } else if (counts[statusKey] !== undefined) {
             counts[statusKey]++;
+            if (statusKey === 'pending') {
+                const rawPlate = String(booking?.plate || booking?.vehicle || '').trim();
+                const hasPlate = rawPlate
+                    .split(',')
+                    .map(x => String(x || '').trim())
+                    .some(x => !!x && x !== '-' && x !== 'undefined');
+                if (!hasPlate) counts.unassignedPending++;
+            }
         } else {
             counts.other++;
         }
@@ -551,7 +568,11 @@ function updateCounters() {
     }
 
     const claimedSub = document.getElementById('sub-claimed-count');
-    if (claimedSub) claimedSub.innerHTML = '';
+    if (claimedSub) {
+        claimedSub.innerHTML = (isAdminRole_() && counts.unassignedPending > 0)
+            ? `<span style="display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:999px; background:#fef3c7; color:#b45309; font-weight:700; font-size:0.75rem; border:1px solid #fde68a;">🚐 รอจัดสรร: <b>${counts.unassignedPending}</b></span>`
+            : '';
+    }
 
     const specialSub = document.getElementById('sub-special-count');
     if (specialSub) {
@@ -7387,6 +7408,12 @@ function updateHeaderUI(user) {
         loginBtn.disabled = false;
         logoutBtn.style.display = 'none';
     }
+
+    if (typeof updateCounters === 'function') updateCounters();
+    const bookingsTbody = document.getElementById('bookings-table-body') || document.querySelector('#bookings-tab tbody');
+    if (bookingsTbody && typeof loadBookingsView === 'function' && Array.isArray(window.allBookingsData) && window.allBookingsData.length > 0) {
+        loadBookingsView();
+    }
 }
     
 function wireVehicleCountAutoClampOnce() {
@@ -9650,6 +9677,8 @@ function renderBookingsTable(bookings, tbodyId, type) {
     if (thead2) thead2.style.display = '';
   } 
 
+  var isAdminUser = (typeof isAdminRole_ === 'function') ? isAdminRole_() : false;
+
   var html = bookings.map(function (b) {
     var statusKey = safeStatusKey(b.status);
     var blockMeta = (typeof getResourceBlockRenderMeta === 'function') ? getResourceBlockRenderMeta(b) : null;
@@ -9743,6 +9772,12 @@ function renderBookingsTable(bookings, tbodyId, type) {
     var plates = splitList(b.plate || b.vehicle || '');
     var drivers = splitList(b.driver || '');
     var carInfoHtml = buildVehicleDriverPairs(plates, drivers, b.carType || '');
+
+    if (!blockMeta && isAdminUser && statusKey === 'pending' && plates.length === 0) {
+      var reqTypeLabel = (typeof normalizeVehicleTypeLabel === 'function') ? normalizeVehicleTypeLabel(b.carType) : String(b.carType || '').trim();
+      var typeSuffix = reqTypeLabel ? (' · ' + esc(reqTypeLabel)) : '';
+      carInfoHtml = '<span class="admin-unassigned-pill" style="display:inline-flex; align-items:center; gap:4px; padding:3px 9px; border-radius:999px; background:#fffbeb; color:#b45309; border:1px solid #fcd34d; font-size:0.8rem; font-weight:700; white-space:nowrap; max-width:100%; overflow:hidden; text-overflow:ellipsis;">⏳ รอจัดสรร' + typeSuffix + '</span>';
+    }
 
     if (blockMeta) {
       carInfoHtml = '<div class="vberry-pairs" style="display:flex; flex-direction:column; gap:6px; min-width:0;">' +
