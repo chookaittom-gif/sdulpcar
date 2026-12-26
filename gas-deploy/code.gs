@@ -1889,7 +1889,7 @@ function getIntegratedDailyReport(targetDate, opts) {
           '🤖 รายงานอัตโนมัติ ' + reportTime + ' น.'
         ].join('\n');
 
-    if (data.length < 2) return returnDailyPages_([buildNoJobMessage_()]);
+    if (data.length < 2) return opts.skipIfNoActive ? returnDailyPages_([]) : returnDailyPages_([buildNoJobMessage_()]);
 
     var h = data[0].map(function(x) { return String(x).trim(); });
     var idx = {
@@ -1967,13 +1967,16 @@ function getIntegratedDailyReport(targetDate, opts) {
       groups[key].push(r);
     }
 
-    var totalFound =
+    var activeCount =
       groups.pending.length +
       groups.approved.length +
-      groups.driver_special_approved.length +
+      groups.driver_special_approved.length;
+    var totalFound =
+      activeCount +
       groups.rejected.length +
       groups.cancelled.length;
 
+    if (opts.skipIfNoActive && activeCount === 0) return returnDailyPages_([]);
     if (totalFound === 0) return returnDailyPages_([buildNoJobMessage_()]);
 
     function bookingIdOf_(r) {
@@ -3350,10 +3353,14 @@ function sendDailySummaryNotification(forceSend) {
     Logger.log("===== DAILY REPORT TRIGGER START =====");
     Logger.log("Current Time: " + Utilities.formatDate(now, tz, "yyyy-MM-dd HH:mm:ss"));
 
-    var reportPages = getIntegratedDailyReport(now, { asPages: true });
+    var reportPages = getIntegratedDailyReport(now, { asPages: true, skipIfNoActive: forceSend !== true });
     if (!Array.isArray(reportPages)) reportPages = [reportPages];
     var msg = reportPages[0] || '';
 
+    if (reportPages.length === 0) {
+      Logger.log("🍃 NO ACTIVE BOOKINGS TODAY → SKIP SENDING");
+      return;
+    }
     if (!msg || msg.indexOf('ไม่พบชีต Data') > -1) {
       Logger.log("❌ REPORT EMPTY OR ERROR → NOT SENDING");
       return;
@@ -3436,7 +3443,7 @@ function installReminderTriggers() {
 /* API ให้เรียกจากหน้าเว็บ/ selfTest */
 function apiInstallReminderTriggers(){
   try{
-    var res = installReminderTriggers_();
+    var res = installReminderTriggers();
     return _ok_(res);
   }catch(e){
     try { Logger.log('apiInstallReminderTriggers error: ' + e.stack); } catch(_){}
@@ -3872,7 +3879,7 @@ function installDailySummaryTrigger_() {
       try {
         var h = t.getHandlerFunction ? t.getHandlerFunction() : '';
         // ลบทั้งตัวเก่า (มี _) และตัวใหม่ทิ้งก่อนสร้างใหม่
-        if (h === 'dailySummaryAt5am_' || h === 'dailySummaryAt5am') {
+        if (h === 'dailySummaryAt5am_' || h === 'dailySummaryAt5am' || h === 'sendDailySummaryNotification') {
           ScriptApp.deleteTrigger(t);
           removed++;
         }
