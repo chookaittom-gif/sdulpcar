@@ -6801,6 +6801,42 @@ function renderActivityDetailsContent(b) {
   const isQuickApprovable = ['admindriver', 'admin_driver'].includes(roleLc);
   const isGuest = !user.isLoggedIn;
 
+  if (isAdminLevel && statusKey === 'pending') {
+    const detailGridEl = details.querySelector('.bx-detail-grid');
+    const liveBar = document.createElement('div');
+    liveBar.id = 'detail-live-avail-bar';
+    liveBar.dataset.bookingId = id;
+    liveBar.className = 'live-avail-bar is-loading';
+    liveBar.textContent = '⏳ กำลังเช็กคิวรถและคนขับว่างล่าสุด...';
+    if (detailGridEl && detailGridEl.parentNode) {
+      detailGridEl.insertAdjacentElement('afterend', liveBar);
+    } else {
+      details.prepend(liveBar);
+    }
+    fetchAdminAvailability_(b, { force: false }).then((availRes) => {
+      const targetBar = document.getElementById('detail-live-avail-bar');
+      if (!targetBar || targetBar.dataset.bookingId !== id) return;
+      if (!availRes || !availRes.ok) {
+        targetBar.className = 'live-avail-bar is-error';
+        targetBar.textContent = '⚠️ เช็กคิวว่างสดไม่สำเร็จ (กดอนุมัติเพื่อดูสถานะล่าสุด)';
+        return;
+      }
+      const s = summarizeAdminAvailability_(availRes, b);
+      targetBar.className = 'live-avail-bar ' + (s.isShortage ? 'is-shortage' : 'is-ok');
+      const parts = [
+        `${s.typeIcon} ${escapeHtml(s.typeLabel)}ว่าง ${s.availVehicles}/${s.totalVehicles} คัน`,
+        `👤 คนขับว่าง ${s.availDrivers ?? '-'}/${s.totalDrivers} คน`
+      ];
+      if (s.pendingOverlapCount > 0) parts.push(`⏳ รออนุมัติซ้อน ${s.pendingOverlapCount} รายการ`);
+      targetBar.innerHTML = `<div class="live-avail-title">${s.isShortage ? '⚠️ คิวปัจจุบันไม่พอ (พิจารณาแทรก/สลับคิว)' : '✅ คิวปัจจุบันว่างพอจัดสรร'}</div><div class="live-avail-metrics">${parts.map(p => `<span>${p}</span>`).join('')}</div>`;
+    }).catch(() => {
+      const targetBar = document.getElementById('detail-live-avail-bar');
+      if (!targetBar || targetBar.dataset.bookingId !== id) return;
+      targetBar.className = 'live-avail-bar is-error';
+      targetBar.textContent = '⚠️ เช็กคิวว่างสดไม่สำเร็จ (กดอนุมัติเพื่อดูสถานะล่าสุด)';
+    });
+  }
+
   let btns = '';
   const isBlockEvent = (statusKey === 'driver_block' || statusKey === 'vehicle_block');
   const isApproved = (statusKey === 'approved' || statusKey === 'driver_special_approved');
@@ -7805,6 +7841,110 @@ window.updateSelectionSummary = function() {
 
 window.__ALL_DRIVERS__ = window.__ALL_DRIVERS__ || [];
 window.__ASSIGN_CTX__ = window.__ASSIGN_CTX__ || null;
+window.__ADMIN_AVAIL_CACHE__ = window.__ADMIN_AVAIL_CACHE__ || new Map();
+
+const ADMIN_AVAIL_CACHE_TTL_MS = 20000;
+
+function getAdminAvailCacheKey_(b) {
+  const id = String(b && (b.bookingId || b.id) || '').trim();
+  return [id, b && b.startDate || '', b && b.endDate || '', b && b.startTime || '', b && b.endTime || ''].join('|');
+}
+
+async function fetchAdminAvailability_(booking, opts) {
+  const force = !!(opts && opts.force);
+  const id = String(booking && (booking.bookingId || booking.id) || '').trim();
+  const key = getAdminAvailCacheKey_(booking);
+  if (!force && window.__ADMIN_AVAIL_CACHE__.has(key)) {
+    const entry = window.__ADMIN_AVAIL_CACHE__.get(key);
+    if (entry && (Date.now() - entry.at) < ADMIN_AVAIL_CACHE_TTL_MS) {
+      return entry.res;
+    }
+  }
+  const runner = (typeof window.googleScriptRunLimited === 'function')
+    ? window.googleScriptRunLimited
+    : window.googleScriptRun;
+  const res = await runner('getAvailableVehicles', {
+    bookingId: id,
+    startDate: booking.startDate,
+    endDate: booking.endDate,
+    startTime: booking.startTime,
+    endTime: booking.endTime,
+    includeAdminContext: true
+  });
+  if (res && res.ok) {
+    window.__ADMIN_AVAIL_CACHE__.set(key, { at: Date.now(), res });
+  }
+  return res;
+}
+
+function summarizeAdminAvailability_(res, booking) {
+  const vehicles = Array.isArray(res && res.vehicles) ? res.vehicles : [];
+  const rawType = String(booking && booking.carType || '').toLowerCase();
+  const wantsVan = rawType.includes('van') || rawType.includes('ตู้');
+  const wantsTruck = rawType.includes('truck') || rawType.includes('บรรทุก');
+  const isVan = (v) => String(v.type || '').toLowerCase() === 'van' || String(v.type || '').includes('ตู้');
+  const isTruck = (v) => String(v.type || '').toLowerCase() === 'truck' || String(v.type || '').includes('บรรทุก');
+  const matched = (wantsVan || wantsTruck)
+    ? vehicles.filter(v => (wantsVan && isVan(v)) || (wantsTruck && isTruck(v)))
+    : vehicles;
+  const availVehicles = matched.filter(v => v.available === true).length;
+  const totalVehicles = matched.length;
+  const reqCount = parseInt(booking && (booking.vehicleCount || booking.requestedCount || booking.reqCount), 10) || 1;
+  const availDrivers = typeof (res && res.availableDriverCount) === 'number' ? res.availableDriverCount : null;
+  const totalDrivers = Number(res && res.totalActiveDriverCount || 0);
+  const pendingOverlapCount = Number(res && res.pendingOverlapCount || 0);
+  const pendingOverlapItems = Array.isArray(res && res.pendingOverlapItems) ? res.pendingOverlapItems : [];
+  const typeLabel = wantsVan && wantsTruck ? 'รถตามที่ขอ' : (wantsVan ? 'รถตู้' : (wantsTruck ? 'รถบรรทุก' : 'รถทั้งหมด'));
+  const typeIcon = wantsTruck && !wantsVan ? '🚚' : '🚐';
+  const isShortage = availVehicles < reqCount || (availDrivers !== null && totalDrivers > 0 && availDrivers < reqCount);
+  return {
+    typeLabel, typeIcon, reqCount,
+    availVehicles, totalVehicles,
+    availDrivers, totalDrivers,
+    pendingOverlapCount, pendingOverlapItems,
+    isShortage
+  };
+}
+
+function renderConflictSlotsHtml_(slots, fallbackText) {
+  const esc = (v) => (typeof escapeHtml === 'function' ? escapeHtml(String(v == null ? '' : v).trim()) : String(v == null ? '' : v).trim());
+  const list = Array.isArray(slots) && slots.length > 0 ? slots : [];
+  if (list.length === 0) {
+    return fallbackText
+      ? `<div class="assignment-override-note">🕒 ซ้อนคิว: ${esc(fallbackText)}</div>`
+      : '';
+  }
+  return `<div class="assign-slot-list">${list.map(s => {
+    const timeText = s.rangeText ? `<span class="assign-slot-time">🕒 ${esc(s.rangeText)}</span>` : '';
+    const jobText = s.job ? `<span class="assign-slot-job">${esc(s.job)}</span>` : '';
+    const placeClean = String(s.place || '').trim();
+    const placeHtml = placeClean && placeClean !== String(s.job || '').trim()
+      ? `<span class="assign-slot-meta">📍 ${esc(placeClean)}</span>`
+      : '';
+    const reqName = String(s.requesterName || '').trim();
+    const phoneRaw = String(s.phone || '').trim();
+    const phoneDigits = phoneRaw.replace(/[^\d+]/g, '');
+    const reqHtml = reqName ? `<span class="assign-slot-meta">👤 ${esc(reqName)}</span>` : '';
+    const phoneHtml = phoneDigits
+      ? `<a class="assign-slot-tel" href="tel:${esc(phoneDigits)}" onclick="event.stopPropagation()">📞 ${esc(phoneRaw)}</a>`
+      : '';
+    const metaRow = (placeHtml || reqHtml || phoneHtml)
+      ? `<div class="assign-slot-meta-row">${placeHtml}${reqHtml}${phoneHtml}</div>`
+      : '';
+    return `<div class="assign-slot-item"><div class="assign-slot-main">${timeText}${jobText}</div>${metaRow}</div>`;
+  }).join('')}</div>`;
+}
+
+window.openPendingFromAssignment_ = function (targetId, ev) {
+  if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+  const tid = String(targetId || '').trim();
+  if (!tid) return;
+  if (typeof closeModalA11y === 'function') closeModalA11y('assignment-modal');
+  window.__assignmentModalBusy = false;
+  setTimeout(() => {
+    if (typeof showActivityDetails === 'function') showActivityDetails(tid, ev);
+  }, 60);
+};
 
 
 /* ==================== [BERRY FIX] ASSIGNMENT MODAL (WITH BACKGROUND) ==================== */
@@ -7852,6 +7992,63 @@ window.openAssignmentModal = async function (bookingId) {
       return cleaned ? ('tel:' + cleaned) : '';
     };
 
+    let lastAvailRes = null;
+
+    const renderAssignLiveAvailBox = (availRes, b) => {
+      const box = document.getElementById('assign-live-avail-box');
+      if (!box) return;
+      if (!availRes || !availRes.ok) {
+        box.innerHTML = `<div class="live-avail-bar is-loading">⏳ กำลังเช็กคิวรถและคนขับว่างล่าสุด...</div>`;
+        return;
+      }
+      const s = summarizeAdminAvailability_(availRes, b);
+      const statusCls = s.isShortage ? 'is-shortage' : 'is-ok';
+      const titleText = s.isShortage
+        ? '⚠️ คิวปัจจุบันไม่พอ (พิจารณาแทรก/สลับคิว)'
+        : '✅ คิวปัจจุบันว่างพอจัดสรร';
+      let pendingHtml = '';
+      if (s.pendingOverlapCount > 0) {
+        const itemsHtml = s.pendingOverlapItems.map(item => {
+          const itemId = String(item.bookingId || '').trim();
+          const typeLabel = (typeof normalizeVehicleTypeLabel === 'function' ? normalizeVehicleTypeLabel(item.carType) : item.carType) || '-';
+          const qty = item.vehicleCount || 1;
+          return `
+            <div class="assign-pending-item">
+              <div class="assign-pending-info">
+                <div class="assign-pending-head"><b>#${safeEscape(itemId)}</b> · ${safeEscape(item.rangeText || '-')}</div>
+                <div class="assign-pending-sub">${safeEscape(item.place || item.job || '-')} · ${safeEscape(typeLabel)} ${qty} คัน</div>
+                <div class="assign-pending-sub">👤 ${safeEscape(item.name || 'ไม่ระบุ')}${item.phone ? ` · ${safeEscape(item.phone)}` : ''}</div>
+              </div>
+              <button type="button" class="btn-open-pending" onclick="openPendingFromAssignment_('${safeEscape(itemId)}', event)">เปิดดู</button>
+            </div>`;
+        }).join('');
+        pendingHtml = `
+          <details class="assign-pending-overlap">
+            <summary>⏳ คำขอรออนุมัติซ้อนช่วงเวลานี้ ${s.pendingOverlapCount} รายการ (คลิกกางดูเทียบ)</summary>
+            <div class="assign-pending-list">${itemsHtml || '<div class="assign-pending-sub">ไม่พบรายละเอียดคำขอ</div>'}</div>
+          </details>`;
+      }
+      box.innerHTML = `
+        <div class="live-avail-bar ${statusCls}">
+          <div class="live-avail-head-row">
+            <div class="live-avail-title">${titleText}</div>
+            <button type="button" class="assign-refresh-btn" id="assign-avail-refresh-btn" title="ดึงคิวว่างล่าสุด">🔄 รีเฟรช</button>
+          </div>
+          <div class="live-avail-metrics">
+            <span>${s.typeIcon} ${safeEscape(s.typeLabel)}ว่าง ${s.availVehicles}/${s.totalVehicles} คัน</span>
+            <span>👤 คนขับว่าง ${s.availDrivers ?? '-'}/${s.totalDrivers} คน</span>
+            <span>ขอ ${s.reqCount} คัน</span>
+          </div>
+        </div>
+        ${pendingHtml}`;
+      const rfBtn = document.getElementById('assign-avail-refresh-btn');
+      if (rfBtn) {
+        rfBtn.onclick = () => {
+          if (typeof loadAndRenderAvailability === 'function') loadAndRenderAvailability(true);
+        };
+      }
+    };
+
     const renderBookingSummary = (b) => {
       map.set(id, b);
       window.__ASSIGN_CTX__ = Object.assign({}, b);
@@ -7873,9 +8070,11 @@ window.openAssignmentModal = async function (bookingId) {
 
       let rawJobType = toText(b.workType || b.jobType);
       let rawProject = toText(b.workName || b.projectName);
+      let rawPlace = toText(b.place || b.destination);
 
       let purposeHtml = rawJobType ? safeEscape(rawJobType) : '<span style="color:#94a3b8; font-style:italic;">ไม่ระบุ</span>';
       let projectHtml = rawProject ? safeEscape(rawProject) : '<span style="color:#94a3b8; font-style:italic;">ไม่ระบุ</span>';
+      let placeHtml = rawPlace ? safeEscape(rawPlace) : '<span style="color:#94a3b8; font-style:italic;">ไม่ระบุ</span>';
 
       window.__ASSIGN_CTX__.requestedCount = requestedCount;
       window.__ASSIGN_CTX__.originalType = requestedType;
@@ -7909,6 +8108,11 @@ window.openAssignmentModal = async function (bookingId) {
               <span class="info-label" style="display: block; color:#475569; font-size: 0.8rem; font-weight: 700; margin-bottom:2px;">📝 ชื่องาน/โครงการ:</span>
               <span class="info-value" style="display: block; color:#1e293b;">${projectHtml}</span>
             </div>
+            <div style="border-top:1px dashed #cbd5e1; margin: 8px 0;"></div>
+            <div>
+              <span class="info-label" style="display: block; color:#475569; font-size: 0.8rem; font-weight: 700; margin-bottom:2px;">📍 สถานที่ปลายทาง:</span>
+              <span class="info-value" style="display: block; color:#1e293b; font-weight:600;">${placeHtml}</span>
+            </div>
           </div>
 
           <div class="info-item" style="margin-bottom: 12px;">
@@ -7921,7 +8125,8 @@ window.openAssignmentModal = async function (bookingId) {
             <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:6px;">
               <span class="booking-badge-trip">🧭 ${safeEscape(String(b.tripType || 'ไป-กลับ').trim() || 'ไป-กลับ')}</span>
             </div>
-            ${((typeof normalizeClientStatus === 'function' ? normalizeClientStatus(b.status || 'pending') : String(b.status || 'pending').toLowerCase().trim()) === 'pending' && b.reviewFlag && String(b.reviewFlag).trim()) ? `<div class="vb-review-banner" style="margin-top:8px;">⚠️ ${safeEscape(String(b.reviewFlag).trim())}</div>` : ''}
+            <div id="assign-live-avail-box" style="margin-top:8px;"></div>
+            ${((typeof normalizeClientStatus === 'function' ? normalizeClientStatus(b.status || 'pending') : String(b.status || 'pending').toLowerCase().trim()) === 'pending' && b.reviewFlag && String(b.reviewFlag).trim()) ? `<div class="vb-review-banner" style="margin-top:8px; font-size:0.78rem; padding:7px 10px;">🕒 บันทึกตอนจอง: ${safeEscape(String(b.reviewFlag).trim())}</div>` : ''}
           </div>
 
           <div class="info-item" style="margin-bottom: 12px;">
@@ -7964,6 +8169,7 @@ window.openAssignmentModal = async function (bookingId) {
             if (typeof checkAssignmentStatus === 'function') checkAssignmentStatus();
           }
         }, 50);
+        renderAssignLiveAvailBox(lastAvailRes, b);
       }
     };
 
@@ -8072,16 +8278,28 @@ window.openAssignmentModal = async function (bookingId) {
       }).catch(e => console.warn('[openAssignmentModal] background getById failed:', e));
     }
 
-    if (listEl) {
-      try {
-        const res = await runner('getAvailableVehicles', {
-          bookingId: id,
-          startDate: booking.startDate, endDate: booking.endDate,
-          startTime: booking.startTime, endTime: booking.endTime
+    const loadAndRenderAvailability = async (forceRefresh) => {
+      if (!listEl) return;
+      const savedSelections = {};
+      if (forceRefresh) {
+        listEl.querySelectorAll('.assignment-vehicle-card.selected').forEach(card => {
+          const pl = card.dataset.plate;
+          const dr = card.querySelector('.vc-driver-select')?.value || '';
+          if (pl) savedSelections[pl] = dr;
         });
+        const rfBtn = document.getElementById('assign-avail-refresh-btn');
+        if (rfBtn) {
+          rfBtn.disabled = true;
+          rfBtn.textContent = '⏳ กำลังโหลด...';
+        }
+      }
+      try {
+        const res = await fetchAdminAvailability_(booking, { force: !!forceRefresh });
         if (!res || !res.ok) throw new Error(res?.error || 'Server Error');
 
+        lastAvailRes = res;
         window.__ALL_DRIVERS__ = res.drivers || [];
+        renderAssignLiveAvailBox(res, booking);
 
         let availableOpts = `<option value="">-- เลือกพนักงานขับรถ --</option>`;
         let overrideDriverOpts = "";
@@ -8093,7 +8311,10 @@ window.openAssignmentModal = async function (bookingId) {
           const canOverride = !isInactive && isBusy && (d.canAdminOverride === true);
 
           if (canOverride) {
-            overrideDriverOpts += `<option value="${safeEscape(d.name)}" style="color:#b45309; font-weight:600;" data-busy="true" data-override="true">${safeEscape(d.name)} (⚠️ ${safeEscape(d.busyBadge)} · แทรกคิวได้)</option>`;
+            const firstSlot = Array.isArray(d.busySlots) && d.busySlots[0] ? d.busySlots[0] : null;
+            const timePart = d.busyTimeRange ? (d.busyTimeRange + ' · ') : '';
+            const placePart = firstSlot && firstSlot.place && firstSlot.place !== firstSlot.job ? (' · ' + firstSlot.place) : '';
+            overrideDriverOpts += `<option value="${safeEscape(d.name)}" style="color:#b45309; font-weight:600;" data-busy="true" data-override="true">${safeEscape(d.name)} (⚠️ ${safeEscape(timePart + d.busyBadge + placePart)} · แทรกคิวได้)</option>`;
           } else if (isBusy || isInactive) {
             const statusText = isInactive ? '(พักงาน)' : `(❌ ${d.busyBadge})`;
             blockedDriverOpts += `<option value="${safeEscape(d.name)}" disabled="disabled" style="color:#94a3b8;" data-busy="true" data-override="false">${safeEscape(d.name)} ${safeEscape(statusText)}</option>`;
@@ -8113,8 +8334,8 @@ window.openAssignmentModal = async function (bookingId) {
           const badgeColor = isAv ? '#16a34a' : (canOverride ? '#b45309' : '#dc2626');
           const badgeBg = isAv ? '#dcfce7' : (canOverride ? '#fef3c7' : '#fee2e2');
           const badgeText = isAv ? '✅ ว่าง' : (canOverride ? '⚠️ ติดคิว · แทรกได้' : '❌ ' + safeEscape(v.badge || ''));
-          const overlapHint = canOverride && (v.busyTimeRange || v.busyDetail)
-            ? `<div class="assignment-override-note">🕒 ซ้อนคิว: ${safeEscape([v.busyTimeRange, v.busyDetail].filter(Boolean).join(' · '))}</div>`
+          const overlapHint = (!isAv && v.active !== false)
+            ? renderConflictSlotsHtml_(v.busySlots, [v.busyTimeRange, v.busyDetail].filter(Boolean).join(' · '))
             : '';
 
           return `
@@ -8127,7 +8348,7 @@ window.openAssignmentModal = async function (bookingId) {
               <div style="padding: 12px; display: flex; align-items: center; gap: 12px;">
                 <input type="checkbox" class="vc-checkbox" value="${safeEscape(v.plate)}" ${isSelectable ? '' : 'disabled'} onchange="toggleVehicleCard(this)" style="width: 22px; height: 22px; cursor: pointer;">
                 <div style="font-size: 1.8rem; opacity: ${isSelectable ? 1 : 0.4};">${icon}</div>
-                <div style="flex: 1;">
+                <div style="flex: 1; min-width: 0;">
                   <div style="font-weight: 700; font-size: 1rem; color: #1e293b;">
                     ${safeEscape(v.plate)}
                     <span style="font-size: 0.75rem; float: right; color: ${badgeColor}; font-weight: 600; padding: 2px 6px; background: ${badgeBg}; border-radius: 4px;">${badgeText}</span>
@@ -8142,25 +8363,31 @@ window.openAssignmentModal = async function (bookingId) {
                   ${overrideDriverOpts ? `<optgroup label="⚠️ ติดคิวงานอื่น (จัดแทรกได้)">${overrideDriverOpts}</optgroup>` : ''}
                   ${blockedDriverOpts ? `<optgroup label="🚫 ลา/พักงาน (เลือกไม่ได้)">${blockedDriverOpts}</optgroup>` : ''}
                 </select>
+                <div class="vc-driver-conflict-box" style="display:none;"></div>
               </div>
             </div>`;
         }).join('');
 
         setTimeout(() => {
-          const vArr = String(booking.vehicle || booking.plate || '').split(',').map(s => s.trim()).filter(Boolean);
-          const dArr = String(booking.driver || '').split(',').map(s => s.trim()).filter(Boolean);
-          if (vArr.length > 0) {
-            vArr.forEach((plate, index) => {
+          const restorePairs = forceRefresh
+            ? Object.keys(savedSelections).map(pl => [pl, savedSelections[pl]])
+            : (() => {
+                const vArr = String(booking.vehicle || booking.plate || '').split(',').map(s => s.trim()).filter(Boolean);
+                const dArr = String(booking.driver || '').split(',').map(s => s.trim()).filter(Boolean);
+                return vArr.map((pl, idx) => [pl, dArr[idx] || '']);
+              })();
+          if (restorePairs.length > 0) {
+            restorePairs.forEach(([plate, driverName]) => {
               const card = listEl.querySelector(`.assignment-vehicle-card[data-plate="${plate}"]`);
               if (card) {
                 const cb = card.querySelector('.vc-checkbox');
-                if (cb && !cb.checked) {
+                if (cb && !cb.disabled && !cb.checked) {
                   cb.checked = true;
                   if (typeof toggleVehicleCard === 'function') toggleVehicleCard(cb);
                 }
                 const sel = card.querySelector('.vc-driver-select');
-                if (sel && dArr[index]) {
-                  sel.value = dArr[index];
+                if (sel && driverName) {
+                  sel.value = driverName;
                   if (typeof onDriverSelectChange === 'function') onDriverSelectChange(sel);
                 }
               }
@@ -8171,7 +8398,13 @@ window.openAssignmentModal = async function (bookingId) {
 
       } catch (e) {
         listEl.innerHTML = `<div class="alert alert-danger text-center" style="border-radius: 8px;">เกิดข้อผิดพลาด: ${safeEscape(e.message)}</div>`;
+        const box = document.getElementById('assign-live-avail-box');
+        if (box) box.innerHTML = `<div class="live-avail-bar is-error">⚠️ โหลดคิวว่างไม่สำเร็จ</div>`;
       }
+    };
+
+    if (listEl) {
+      await loadAndRenderAvailability(false);
     }
 
   } finally {
@@ -8254,6 +8487,22 @@ window.onDriverSelectChange = function (changedSelect) {
     // 4) A11y: select ที่ disabled ห้าม focus ด้วยคีย์บอร์ด
     if (sel.disabled) sel.tabIndex = -1;
     else if (sel.tabIndex < 0) sel.tabIndex = 0;
+
+    // 5) แสดงกล่องรายละเอียดคิวชนของคนขับที่เลือกใต้ dropdown
+    const conflictBox = sel.parentElement ? sel.parentElement.querySelector('.vc-driver-conflict-box') : null;
+    if (conflictBox) {
+      const driverObj = currentValue && Array.isArray(window.__ALL_DRIVERS__)
+        ? window.__ALL_DRIVERS__.find(d => String(d.name || '') === currentValue)
+        : null;
+      if (driverObj && driverObj.isBusy && driverObj.canAdminOverride) {
+        const html = renderConflictSlotsHtml_(driverObj.busySlots, [driverObj.busyTimeRange, driverObj.busyBadge].filter(Boolean).join(' · '));
+        conflictBox.innerHTML = html;
+        conflictBox.style.display = html ? 'block' : 'none';
+      } else {
+        conflictBox.innerHTML = '';
+        conflictBox.style.display = 'none';
+      }
+    }
   });
 };
 

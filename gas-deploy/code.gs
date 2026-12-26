@@ -6866,6 +6866,8 @@ function getAvailableVehicles(payload) {
     const d2 = payload.endDate || payload.date || d1;
     const excludeId = String(payload.bookingId || '').trim();
     const includeDrivers = payload.includeDrivers !== false;
+    // shortcut: client-gated flag (no server session token in getAvailableVehicles); guest booking form never sends this
+    const includeAdminContext = payload.includeAdminContext === true;
     const clean = function(s) {
       return String(s || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
     };
@@ -6896,7 +6898,8 @@ function getAvailableVehicles(payload) {
     const lastRow = sh.getLastRow();
     const neededDataCols = [
       idx.bookingId, idx.status, idx.startDate, idx.startTime, idx.endDate, idx.endTime,
-      idx.vehicle, idx.driver, idx.project, idx.purpose, idx.workType, idx.carType
+      idx.vehicle, idx.driver, idx.project, idx.purpose, idx.workType, idx.carType,
+      idx.name, idx.phone, idx.destination, idx.vehicleCount
     ].filter(function(v) { return typeof v === 'number' && v >= 0; });
     const dataReadCols = neededDataCols.length ? (Math.max.apply(null, neededDataCols) + 1) : headers.length;
     const values = lastRow > 1
@@ -6906,10 +6909,12 @@ function getAvailableVehicles(payload) {
     const busyPlatesMap = {};
     const busySlotsMap = {};
     const busyDriversMap = {};
+    const busyDriverSlotsMap = {};
     const busyDriverSourceMap = {};
     const actualEndsMap = getActualEndsMap();
     let pendingOverlapCount = 0;
     const pendingOverlapByType = { van: 0, truck: 0, other: 0 };
+    const pendingOverlapItems = [];
 
     function formatShortIsoDay_(iso) {
       const parts = String(iso || '').split('-');
@@ -6926,13 +6931,14 @@ function getAvailableVehicles(payload) {
       return formatShortIsoDay_(sIso) + ' ' + st + ' – ' + formatShortIsoDay_(eIso) + ' ' + et;
     }
 
-    function pushBusySlot_(plateKey, slot) {
+    function pushBusySlot_(plateKey, slot, targetMap) {
       if (!plateKey) return;
-      if (!busySlotsMap[plateKey]) busySlotsMap[plateKey] = [];
-      const exists = busySlotsMap[plateKey].some(function(item) {
-        return item.rangeText === slot.rangeText && item.job === slot.job;
+      const map = targetMap || busySlotsMap;
+      if (!map[plateKey]) map[plateKey] = [];
+      const exists = map[plateKey].some(function(item) {
+        return item.rangeText === slot.rangeText && item.job === slot.job && (item.bookingId || '') === (slot.bookingId || '');
       });
-      if (!exists) busySlotsMap[plateKey].push(slot);
+      if (!exists) map[plateKey].push(slot);
     }
 
     for (const row of values) {
@@ -6967,12 +6973,34 @@ function getAvailableVehicles(payload) {
 
         if (bStart && bEnd && isOverlapping_(reqStart, reqEnd, bStart, bEnd)) {
           const job = clean(row[idx.project] || row[idx.purpose] || 'ติดงาน');
+          const place = includeAdminContext && idx.destination >= 0 ? clean(row[idx.destination]) : '';
+          const requesterName = includeAdminContext && idx.name >= 0 ? clean(row[idx.name]) : '';
+          const phone = includeAdminContext && idx.phone >= 0 ? clean(row[idx.phone]) : '';
+          const reqVehicleCount = includeAdminContext && idx.vehicleCount >= 0 ? (parseInt(row[idx.vehicleCount], 10) || 1) : 1;
           const rangeText = formatBusyRange_(
             rStartISO,
             bookingDateValidation.startTime,
             rEndISO,
             bookingDateValidation.endTime
           );
+          const buildSlot_ = function(source) {
+            const slot = {
+              startISO: rStartISO,
+              endISO: rEndISO,
+              startTime: bookingDateValidation.startTime,
+              endTime: bookingDateValidation.endTime,
+              rangeText: rangeText,
+              job: job,
+              source: source
+            };
+            if (includeAdminContext) {
+              slot.bookingId = rowId;
+              slot.place = place;
+              slot.requesterName = requesterName;
+              slot.phone = phone;
+            }
+            return slot;
+          };
 
           const pCell = clean(row[idx.vehicle]);
           if (pCell) {
@@ -6981,25 +7009,34 @@ function getAvailableVehicles(payload) {
               const plate = normalizeRadarPlate_(rawPlate) || rawPlate;
               if (plate) {
                 busyPlatesMap[plate] = job;
-                pushBusySlot_(plate, {
-                  startISO: rStartISO,
-                  endISO: rEndISO,
-                  startTime: bookingDateValidation.startTime,
-                  endTime: bookingDateValidation.endTime,
-                  rangeText: rangeText,
-                  job: job,
-                  source: 'booking'
-                });
+                pushBusySlot_(plate, buildSlot_('booking'));
               }
             });
           } else if (status === 'pending') {
             pendingOverlapCount++;
-            const rowCarTypeLc = clean(idx.carType >= 0 ? row[idx.carType] : '').toLowerCase();
+            const rowCarTypeRaw = clean(idx.carType >= 0 ? row[idx.carType] : '');
+            const rowCarTypeLc = rowCarTypeRaw.toLowerCase();
             const isVanReq = rowCarTypeLc.indexOf('van') !== -1 || rowCarTypeLc.indexOf('ตู้') !== -1;
             const isTruckReq = rowCarTypeLc.indexOf('truck') !== -1 || rowCarTypeLc.indexOf('บรรทุก') !== -1;
             if (isVanReq) pendingOverlapByType.van++;
             if (isTruckReq) pendingOverlapByType.truck++;
             if (!isVanReq && !isTruckReq) pendingOverlapByType.other++;
+            if (includeAdminContext) {
+              pendingOverlapItems.push({
+                bookingId: rowId,
+                name: requesterName,
+                phone: phone,
+                place: place,
+                job: job,
+                carType: rowCarTypeRaw,
+                vehicleCount: reqVehicleCount,
+                rangeText: rangeText,
+                startISO: rStartISO,
+                endISO: rEndISO,
+                startTime: bookingDateValidation.startTime,
+                endTime: bookingDateValidation.endTime
+              });
+            }
           }
 
           // skip driver marking จาก booking row ที่เป็นงานซ่อม
@@ -7015,6 +7052,7 @@ function getAvailableVehicles(payload) {
                 if (name) {
                   busyDriversMap[name] = job;
                   if (busyDriverSourceMap[name] !== 'availability') busyDriverSourceMap[name] = 'booking';
+                  pushBusySlot_(name, buildSlot_('booking'), busyDriverSlotsMap);
                 }
               });
             }
@@ -7108,8 +7146,18 @@ function getAvailableVehicles(payload) {
             });
           } else if (resTypeLc === 'driver') {
             const driverKey = normalizeRadarName_(resId) || resId;
-            busyDriversMap[driverKey] = reason || 'ลางาน/พักงาน';
+            const dReason = reason || 'ลางาน/พักงาน';
+            busyDriversMap[driverKey] = dReason;
             busyDriverSourceMap[driverKey] = 'availability';
+            pushBusySlot_(driverKey, {
+              startISO: avStartISO || '',
+              endISO: avEndISO || avStartISO || '',
+              startTime: avStartTime,
+              endTime: avEndTime,
+              rangeText: formatBusyRange_(avStartISO, avStartTime, avEndISO, avEndTime),
+              job: dReason,
+              source: 'availability'
+            }, busyDriverSlotsMap);
           }
         }
       }
@@ -7218,13 +7266,22 @@ function getAvailableVehicles(payload) {
       }
 
       const isLeaveOrAvail = busySource === 'availability';
+      const dSlots = busyDriverSlotsMap[normName] || busyDriverSlotsMap[name] || [];
+      const dUniqueRanges = [];
+      dSlots.forEach(function(s) {
+        if (s && s.rangeText && dUniqueRanges.indexOf(s.rangeText) === -1) {
+          dUniqueRanges.push(s.rangeText);
+        }
+      });
       return {
         name: name,
         active: true,
         busyBadge: busyJob ? ((isLeaveOrAvail ? '' : 'ติดงาน: ') + busyJob) : '',
         isBusy: !!busyJob,
         canAdminOverride: !!busyJob && !isLeaveOrAvail,
-        busySource: busyJob ? (busySource || 'booking') : ''
+        busySource: busyJob ? (busySource || 'booking') : '',
+        busyTimeRange: dUniqueRanges.join(', '),
+        busySlots: dSlots
       };
     });
 
@@ -7237,6 +7294,7 @@ function getAvailableVehicles(payload) {
       drivers: driverList,
       pendingOverlapCount: pendingOverlapCount,
       pendingOverlapByType: pendingOverlapByType,
+      pendingOverlapItems: includeAdminContext ? pendingOverlapItems : [],
       availableDriverCount: availableDriverCount,
       totalActiveDriverCount: totalActiveDriverCount
     };

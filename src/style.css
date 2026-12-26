@@ -6218,3 +6218,173 @@ input.is-invalid {
     padding: 10px 14px;
   }
 }
+.live-avail-bar {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+.live-avail-bar.is-ok {
+  background: #f0fdf4;
+  border-color: #86efac;
+  color: #166534;
+}
+.live-avail-bar.is-shortage {
+  background: #fff7ed;
+  border-color: #fdba74;
+  color: #9a3412;
+}
+.live-avail-bar.is-error {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #991b1b;
+}
+.live-avail-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.live-avail-title {
+  font-weight: 800;
+}
+.live-avail-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-top: 4px;
+  font-weight: 600;
+}
+.assign-refresh-btn {
+  border: 1px solid currentColor;
+  background: rgba(255, 255, 255, 0.75);
+  color: inherit;
+  border-radius: 8px;
+  padding: 4px 10px;
+  min-height: 32px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.assign-refresh-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.assign-pending-overlap {
+  margin-top: 8px;
+  border: 1px solid #fcd34d;
+  background: #fffbeb;
+  border-radius: 10px;
+  padding: 7px 10px;
+  font-size: 0.8rem;
+  color: #92400e;
+}
+.assign-pending-overlap summary {
+  cursor: pointer;
+  font-weight: 700;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+}
+.assign-pending-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.assign-pending-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #ffffff;
+  border: 1px solid #fde68a;
+  border-radius: 8px;
+  padding: 7px 9px;
+}
+.assign-pending-info {
+  min-width: 0;
+  flex: 1;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.assign-pending-head {
+  font-size: 0.78rem;
+  color: #1e293b;
+}
+.assign-pending-sub {
+  font-size: 0.74rem;
+  color: #64748b;
+}
+.btn-open-pending {
+  flex: 0 0 auto;
+  border: 1px solid #f59e0b;
+  background: #fffbeb;
+  color: #b45309;
+  border-radius: 8px;
+  padding: 6px 10px;
+  min-height: 36px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.assign-slot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+}
+.assign-slot-item {
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid #fcd34d;
+  border-radius: 8px;
+  padding: 5px 8px;
+  font-size: 0.76rem;
+  color: #92400e;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.assign-slot-main {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+}
+.assign-slot-time {
+  font-weight: 800;
+  white-space: nowrap;
+}
+.assign-slot-job {
+  font-weight: 600;
+  color: #78350f;
+}
+.assign-slot-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  margin-top: 2px;
+  font-size: 0.73rem;
+  color: #64748b;
+}
+.assign-slot-tel {
+  color: #2563eb;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.vc-driver-conflict-box {
+  margin-top: 6px;
+}
+@media (max-width: 520px) {
+  .assign-refresh-btn,
+  .btn-open-pending {
+    min-height: 44px;
+    padding: 8px 12px;
+  }
+}
