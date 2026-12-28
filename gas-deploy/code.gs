@@ -1826,26 +1826,66 @@ function getIntegratedDailyReport(targetDate, opts) {
 
     function splitPagesByLimit_(pages) {
       if (!Array.isArray(pages) || !pages.length) return [''];
+      var limit = pageLimitChars_();
       var out = [];
+      var footerRe = /\n+🤖 รายงานอัตโนมัติ[^\n]*$/;
+      var secRe = /(━━━━━━━━━━━━━━\n[^\n]+)/g;
+      var trailingSecRe = /\n+(━━━━━━━━━━━━━━\n[^\n]+)\s*$/;
+      var extractLastSection_ = function(s) {
+        var m, last = '';
+        secRe.lastIndex = 0;
+        while ((m = secRe.exec(s)) !== null) last = m[1];
+        return last;
+      };
       pages.forEach(function(page) {
         var text = String(page || '').trim();
         if (!text) return;
-        if (text.length <= pageLimitChars_()) {
+        if (text.length <= limit) {
           out.push(text);
           return;
         }
-        var chunks = text.split(/\n(?=\d+\. )/);
+        var footerMatch = text.match(footerRe);
+        var footer = footerMatch ? footerMatch[0].replace(/^\n+/, '') : ('🤖 รายงานอัตโนมัติ ' + reportTime + ' น.');
+        var body = footerMatch ? text.slice(0, footerMatch.index).trim() : text;
+        var headerLines = buildDailyHeaderLines_(1, 1, groups).join('\n');
+        var rawChunks = body.split(/\n(?=\d+\. )/);
+        var pendingSec = '';
+        var sectionHeader = '';
         var cur = '';
-        chunks.forEach(function(chunk) {
-          var next = cur ? (cur + '\n' + chunk) : chunk;
-          if (next.length > pageLimitChars_() && cur) {
-            out.push(cur.trim());
-            cur = chunk;
-          } else {
-            cur = next;
+        rawChunks.forEach(function(raw) {
+          var chunk = raw.trim();
+          if (!chunk) return;
+          if (pendingSec) {
+            chunk = pendingSec + '\n\n' + chunk;
+            pendingSec = '';
           }
+          var trailMatch = chunk.match(trailingSecRe);
+          if (trailMatch) {
+            pendingSec = trailMatch[1];
+            chunk = chunk.slice(0, trailMatch.index).trim();
+          }
+          if (!chunk) return;
+          if (!cur) {
+            if (chunk.indexOf('📋 รายงานระบบจองยานพาหนะ') !== 0) {
+              cur = headerLines + (sectionHeader ? ('\n\n' + sectionHeader + ' (ต่อ)') : '') + '\n\n' + chunk;
+            } else {
+              cur = chunk;
+            }
+          } else {
+            var sep = /^\d+\. /.test(chunk) ? '\n\n────────────────\n\n' : '\n\n';
+            var next = cur + sep + chunk;
+            if (next.length + footer.length + 2 > limit) {
+              out.push((cur + '\n\n' + footer).trim());
+              var contHeader = extractLastSection_(chunk) ? '' : (sectionHeader ? (sectionHeader + ' (ต่อ)\n\n') : '');
+              cur = headerLines + '\n\n' + contHeader + chunk;
+            } else {
+              cur = next;
+            }
+          }
+          var foundSec = extractLastSection_(chunk);
+          if (foundSec) sectionHeader = foundSec;
         });
-        if (cur) out.push(cur.trim());
+        if (cur) out.push((cur + '\n\n' + footer).trim());
       });
       return out.length ? out : [''];
     }
@@ -1867,12 +1907,12 @@ function getIntegratedDailyReport(targetDate, opts) {
       ];
     }
 
-    function buildNoJobMessage_() {
-      var emptyGroups = { pending: [], approved: [], driver_special_approved: [], rejected: [], cancelled: [], driver_leave: [], vehicle_repair: [] };
-      var out = buildDailyHeaderLines_(1, 1, emptyGroups);
+    function buildNoJobMessage_(statGroups) {
+      var sg = statGroups || { pending: [], approved: [], driver_special_approved: [], rejected: [], cancelled: [], driver_leave: [], vehicle_repair: [] };
+      var out = buildDailyHeaderLines_(1, 1, sg);
       out.push('');
       out.push('━━━━━━━━━━━━━━');
-      out.push('🍃 ไม่มีรายการเดินทางในวันนี้');
+      out.push('🍃 ไม่มีรายการที่ต้องดำเนินการในวันนี้');
       out.push('');
       out.push('🤖 รายงานอัตโนมัติ ' + reportTime + ' น.');
       return out.join('\n');
@@ -1892,17 +1932,27 @@ function getIntegratedDailyReport(targetDate, opts) {
         ].join('\n');
 
     var h = data.length >= 2 ? data[0].map(function(x) { return String(x).trim(); }) : [];
+    var findHeader_ = function(names) {
+      for (var hi = 0; hi < names.length; hi++) {
+        var pos = h.indexOf(names[hi]);
+        if (pos > -1) return pos;
+      }
+      return -1;
+    };
     var idx = {
-      status: h.indexOf('สถานะ'),
-      name: h.indexOf('ชื่อ-สกุล'),
-      place: h.indexOf('สถานที่'),
-      vehicle: h.indexOf('เลขทะเบียนรถ'),
-      driver: h.indexOf('พนักงานขับรถ'),
-      startD: h.indexOf('วันเริ่มต้น'),
-      endD: h.indexOf('วันสิ้นสุด'),
-      startT: h.indexOf('เวลาเริ่มต้น'),
-      endT: h.indexOf('เวลาสิ้นสุด'),
-      bookingId: h.indexOf('Booking ID')
+      status: findHeader_(['สถานะ']),
+      name: findHeader_(['ชื่อ-สกุล']),
+      place: findHeader_(['สถานที่']),
+      vehicle: findHeader_(['เลขทะเบียนรถ']),
+      driver: findHeader_(['พนักงานขับรถ']),
+      startD: findHeader_(['วันเริ่มต้น']),
+      endD: findHeader_(['วันสิ้นสุด']),
+      startT: findHeader_(['เวลาเริ่มต้น']),
+      endT: findHeader_(['เวลาสิ้นสุด']),
+      bookingId: findHeader_(['Booking ID', 'bookingId']),
+      tripType: findHeader_(['รูปแบบการเดินทาง', 'tripType', 'ประเภทการเดินทาง']),
+      note: findHeader_(['หมายเหตุ', 'note']),
+      reason: findHeader_(['Reason', 'reason', 'เหตุผล'])
     };
 
     var groups = {
@@ -1931,13 +1981,44 @@ function getIntegratedDailyReport(targetDate, opts) {
     }
 
     function buildVehicleLine_(plateRaw, driverRaw) {
-      var plates = splitMultiValue_(plateRaw);
-      var drivers = splitMultiValue_(driverRaw);
+      var plates = splitMultiValue_(plateRaw).map(escapeTgText_);
+      var drivers = splitMultiValue_(driverRaw).map(escapeTgText_);
       if (!plates.length && !drivers.length) return '';
       var parts = [];
       if (plates.length) parts.push(plates.join(', '));
       if (drivers.length) parts.push(drivers.join(', '));
       return '🚐 ' + parts.join(' • ');
+    }
+
+    function formatDailyOneWayLine_(r) {
+      var tt = idx.tripType > -1 ? cleanText_(r[idx.tripType], '') : '';
+      if (tt !== 'เฉพาะไปส่ง' && tt !== 'เฉพาะไปรับ') return '';
+      var noteTxt = idx.note > -1 ? cleanText_(r[idx.note], '') : '';
+      var reasonTxt = idx.reason > -1 ? cleanText_(r[idx.reason], '') : '';
+      var combined = noteTxt + '\n' + reasonTxt;
+      var re = tt === 'เฉพาะไปส่ง' ? /ไปส่ง\s*(\d{1,2}:\d{2})/ : /นัดรับ\s*(\d{1,2}:\d{2})/;
+      var m = combined.match(re);
+      var padT = function(v) {
+        var p = String(v || '').replace('น.', '').trim().split(':');
+        return p.length >= 2 ? ('0' + p[0]).slice(-2) + ':' + ('0' + p[1]).slice(-2) : String(v || '');
+      };
+      var st = (typeof parseTimeSafe_ === 'function') ? parseTimeSafe_(r[idx.startT]) : cleanText_(r[idx.startT], '--:--');
+      var et = (typeof parseTimeSafe_ === 'function') ? parseTimeSafe_(r[idx.endT]) : cleanText_(r[idx.endT], '--:--');
+      var sIso = (typeof parseDateToISO_ === 'function') ? parseDateToISO_(r[idx.startD]) : '';
+      var eIso = (typeof parseDateToISO_ === 'function') ? parseDateToISO_(r[idx.endD]) : (sIso || '');
+      var sameDay = !!(sIso && eIso && sIso === eIso);
+      var sDateTH = (typeof fmtThaiDateSafe_ === 'function') ? fmtThaiDateSafe_(r[idx.startD]) : cleanText_(r[idx.startD], '-');
+      var eDateTH = (typeof fmtThaiDateSafe_ === 'function') ? fmtThaiDateSafe_(r[idx.endD] || r[idx.startD]) : cleanText_(r[idx.endD] || r[idx.startD], '-');
+      var datePrefix = (!sameDay && sIso && eIso) ? (sDateTH + ' → ' + eDateTH + ' • ') : '';
+      if (m) {
+        var anchor = padT(m[1]);
+        return tt === 'เฉพาะไปส่ง'
+          ? ('➡️ ' + datePrefix + 'ไปส่ง ออก ' + anchor + ' (ใช้รถ ' + st + '–' + et + ')')
+          : ('⬅️ ' + datePrefix + 'นัดรับ ' + anchor + ' (ใช้รถ ' + st + '–' + et + ')');
+      }
+      return tt === 'เฉพาะไปส่ง'
+        ? ('➡️ ' + datePrefix + 'เฉพาะไปส่ง • ' + st + ' → ' + et + ' น.')
+        : ('⬅️ ' + datePrefix + 'เฉพาะไปรับ • ' + st + ' → ' + et + ' น.');
     }
 
     function buildTimeRangeLines_(r) {
@@ -1979,6 +2060,18 @@ function getIntegratedDailyReport(targetDate, opts) {
         .replace(/>/g, '&gt;');
     }
 
+    var actualEndsMap = {};
+    try {
+      if (typeof getActualEndsMap === 'function') {
+        actualEndsMap = getActualEndsMap() || {};
+      }
+    } catch (aeErr) {
+      actualEndsMap = {};
+    }
+    var todayISO = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+    var nowMs = Date.now();
+    var CLOSED_STATUS_RE = /closed|completed|done|finish|ปิดงาน|ปิดแล้ว|เสร็จ|จบงาน/;
+
     if (data.length >= 2) {
       for (var i = 1; i < data.length; i++) {
         var r = data[i];
@@ -1987,6 +2080,18 @@ function getIntegratedDailyReport(targetDate, opts) {
         var finalEndIso = eIso || sIso;
 
         if (!sIso || reportDateISO < sIso || reportDateISO > finalEndIso) continue;
+
+        var rawStatusText = String(r[idx.status] || '').toLowerCase().trim();
+        if (CLOSED_STATUS_RE.test(rawStatusText)) continue;
+
+        var bId = idx.bookingId > -1 ? cleanText_(r[idx.bookingId], '') : '';
+        if (bId && actualEndsMap[bId]) {
+          var ae = actualEndsMap[bId];
+          if (ae.actualEndDate && ae.actualEndDate < reportDateISO) continue;
+          if (reportDateISO === todayISO && ae.actualEndDate === reportDateISO && ae.actualEndAtObj && !isNaN(ae.actualEndAtObj.getTime()) && ae.actualEndAtObj.getTime() <= nowMs) {
+            continue;
+          }
+        }
 
         var key = (typeof getStatusKeySafe_ === 'function') ? getStatusKeySafe_(r[idx.status]) : 'pending';
         if (key === 'driver_claimed') key = 'pending';
@@ -2044,6 +2149,7 @@ function getIntegratedDailyReport(targetDate, opts) {
             var vReason = cleanText_(vr[avIdx.reason], '');
             var vAssigned = avIdx.assignedDriver > -1 ? cleanText_(vr[avIdx.assignedDriver], '') : '';
             var vcKey = avIdx.createdAt > -1 ? createdAtKey_(vr[avIdx.createdAt]) : '';
+            var vPhase = avIdx.tripPhase > -1 ? String(vr[avIdx.tripPhase] || '').trim().toLowerCase() : '';
 
             groups.vehicle_repair.push({
               kind: 'vehicle_repair',
@@ -2056,7 +2162,10 @@ function getIntegratedDailyReport(targetDate, opts) {
               startTime: vParsedSt,
               endTime: vParsedEt,
               isAllDay: vIsAllDay,
-              reason: vReason || 'ส่งซ่อมบำรุง'
+              reason: vReason || 'ส่งซ่อมบำรุง',
+              tripPhase: vPhase,
+              createdAtKey: vcKey,
+              subTrips: []
             });
 
             var repairDrivers = splitMultiValue_(vAssigned);
@@ -2076,8 +2185,6 @@ function getIntegratedDailyReport(targetDate, opts) {
             var dStatus = avIdx.status > -1 ? String(dr[avIdx.status] || '').trim().toLowerCase() : '';
             if (dStatus === 'closed') continue;
             var dPhase = avIdx.tripPhase > -1 ? String(dr[avIdx.tripPhase] || '').trim().toLowerCase() : '';
-            if (dPhase === 'dropoff' || dPhase === 'pickup' || dPhase === 'pickup_support') continue;
-
             var dsRaw = dr[avIdx.startDate];
             var deRaw = dr[avIdx.endDate];
             var dsIso = (typeof parseDateToISO_ === 'function') ? parseDateToISO_(dsRaw) : '';
@@ -2088,14 +2195,47 @@ function getIntegratedDailyReport(targetDate, opts) {
             var dResId = cleanText_(dr[avIdx.resourceId], '-');
             var dNorm = normDriverKey_(dResId);
             var dcKey = avIdx.createdAt > -1 ? createdAtKey_(dr[avIdx.createdAt]) : '';
-            if (dReason.indexOf('ซ่อม') !== -1) continue;
-            if (dcKey && pairedRepairDrivers['ts|' + dcKey + '|' + dNorm]) continue;
-            if (pairedRepairDrivers['rng|' + dsIso + '|' + deIso + '|' + dNorm + '|' + dReason]) continue;
-
             var dRawSt = dr[avIdx.startTime];
             var dRawEt = dr[avIdx.endTime];
             var dParsedSt = (typeof parseTimeSafe_ === 'function') ? parseTimeSafe_(dRawSt) : cleanText_(dRawSt, '00:00');
             var dParsedEt = (typeof parseTimeSafe_ === 'function') ? parseTimeSafe_(dRawEt) : cleanText_(dRawEt, '23:59');
+
+            if (dPhase === 'dropoff' || dPhase === 'pickup' || dPhase === 'pickup_support') {
+              var parentRepair = null;
+              for (var vrIdx = 0; vrIdx < groups.vehicle_repair.length; vrIdx++) {
+                var cand = groups.vehicle_repair[vrIdx];
+                if (cand.createdAtKey && dcKey && cand.createdAtKey === dcKey) {
+                  parentRepair = cand;
+                  break;
+                }
+              }
+              if (!parentRepair) {
+                for (var vrIdx2 = 0; vrIdx2 < groups.vehicle_repair.length; vrIdx2++) {
+                  var cand2 = groups.vehicle_repair[vrIdx2];
+                  if (cand2.tripPhase !== 'repair') continue;
+                  if (dsIso < cand2.startISO || dsIso > cand2.endISO) continue;
+                  var candDrivers = splitMultiValue_(cand2.assignedDriver).map(normDriverKey_);
+                  var candReasonNorm = String(cand2.reason || '').toLowerCase();
+                  if ((dNorm && candDrivers.indexOf(dNorm) !== -1) || (dNorm && candReasonNorm.indexOf(dNorm) !== -1)) {
+                    parentRepair = cand2;
+                    break;
+                  }
+                }
+              }
+              if (parentRepair) {
+                parentRepair.subTrips.push({
+                  phase: dPhase,
+                  driver: dResId,
+                  time: dParsedSt
+                });
+              }
+              continue;
+            }
+
+            if (dReason.indexOf('ซ่อม') !== -1) continue;
+            if (dcKey && pairedRepairDrivers['ts|' + dcKey + '|' + dNorm]) continue;
+            if (pairedRepairDrivers['rng|' + dsIso + '|' + deIso + '|' + dNorm + '|' + dReason]) continue;
+
             var dIsAllDay = isRawTimeEmpty_(dRawSt) && (isRawTimeEmpty_(dRawEt) || dParsedEt === '23:59');
 
             groups.driver_leave.push({
@@ -2128,8 +2268,10 @@ function getIntegratedDailyReport(targetDate, opts) {
       groups.rejected.length +
       groups.cancelled.length;
 
-    if (opts.skipIfNoActive && activeCount === 0) return returnDailyPages_([]);
-    if (totalFound === 0) return returnDailyPages_([buildNoJobMessage_()]);
+    if (activeCount === 0) {
+      if (opts.skipIfNoActive) return returnDailyPages_([]);
+      return returnDailyPages_([buildNoJobMessage_(groups)]);
+    }
 
     function bookingIdOf_(r) {
       return idx.bookingId > -1 ? cleanText_(r[idx.bookingId], '') : '';
@@ -2196,8 +2338,33 @@ function getIntegratedDailyReport(targetDate, opts) {
       if (item.kind === 'driver_leave') {
         out.push('👤 ' + escapeTgText_(item.resourceId || '-'));
         out.push('📝 ' + escapeTgText_(item.reason || 'ลาพักงาน'));
+      } else if (item.tripPhase === 'repair') {
+        out.push('🚐 ' + escapeTgText_(item.resourceId || '-'));
+        var subs = Array.isArray(item.subTrips) ? item.subTrips : [];
+        if (!subs.length) {
+          out.push('🔧 จอดซ่อมที่ศูนย์');
+        } else {
+          var dropoffs = subs.filter(function(s) { return s.phase === 'dropoff'; });
+          var pickups = subs.filter(function(s) { return s.phase === 'pickup'; });
+          var supports = subs.filter(function(s) { return s.phase === 'pickup_support'; });
+          dropoffs.forEach(function(st) {
+            out.push('🚗 ส่งรถ ' + st.time + ' น. • ' + escapeTgText_(st.driver || '-'));
+          });
+          if (pickups.length) {
+            var supNames = supports.map(function(s) { return escapeTgText_(s.driver || '-'); }).filter(Boolean);
+            var supText = supNames.length ? (' (' + supNames.join(', ') + ' ไปส่ง)') : '';
+            pickups.forEach(function(st, pi) {
+              out.push('🚗 รับรถ ' + st.time + ' น. • ' + escapeTgText_(st.driver || '-') + (pi === 0 ? supText : ''));
+            });
+          } else {
+            supports.forEach(function(st) {
+              out.push('🚗 ส่งคนขับไปรับรถ ' + st.time + ' น. • ' + escapeTgText_(st.driver || '-'));
+            });
+          }
+        }
+        out.push('📝 ' + escapeTgText_(item.reason || 'ส่งซ่อมบำรุง'));
       } else {
-        var vLine = buildVehicleLine_(escapeTgText_(item.resourceId), escapeTgText_(item.assignedDriver));
+        var vLine = buildVehicleLine_(item.resourceId, item.assignedDriver);
         out.push(vLine || ('🚐 ' + escapeTgText_(item.resourceId || '-')));
         out.push('📝 ' + escapeTgText_(item.reason || 'ส่งซ่อมบำรุง'));
       }
@@ -2206,11 +2373,16 @@ function getIntegratedDailyReport(targetDate, opts) {
 
     function renderDailyItemLines_(r, itemNo) {
       var out = [];
-      var timeLines = buildTimeRangeLines_(r);
-      out.push(itemNo + '. ' + (timeLines[0] || '🕒 --:-- → --:-- น.'));
-      for (var t = 1; t < timeLines.length; t++) out.push(timeLines[t]);
-      out.push('📍 ' + cleanText_(r[idx.place], '-'));
-      out.push('👤 ' + cleanText_(r[idx.name], '-'));
+      var oneWayLine = formatDailyOneWayLine_(r);
+      if (oneWayLine) {
+        out.push(itemNo + '. ' + oneWayLine);
+      } else {
+        var timeLines = buildTimeRangeLines_(r);
+        out.push(itemNo + '. ' + (timeLines[0] || '🕒 --:-- → --:-- น.'));
+        for (var t = 1; t < timeLines.length; t++) out.push(timeLines[t]);
+      }
+      out.push('📍 ' + escapeTgText_(cleanText_(r[idx.place], '-')));
+      out.push('👤 ' + escapeTgText_(cleanText_(r[idx.name], '-')));
       var vehicleLine = buildVehicleLine_(r[idx.vehicle], r[idx.driver]);
       if (vehicleLine) out.push(vehicleLine);
       return out;
@@ -2225,8 +2397,6 @@ function getIntegratedDailyReport(targetDate, opts) {
         { key: 'pending', label: 'รายการรออนุมัติ', emoji: '⏳', rows: groups.pending },
         { key: 'approved', label: 'รายการอนุมัติ', emoji: '✅', rows: groups.approved },
         { key: 'driver_special_approved', label: 'รายการพิเศษ', emoji: '⚡', rows: groups.driver_special_approved },
-        { key: 'rejected', label: 'รายการไม่อนุมัติ', emoji: '❌', rows: groups.rejected },
-        { key: 'cancelled', label: 'รายการยกเลิก', emoji: '🚫', rows: groups.cancelled },
         { key: 'driver_leave', label: 'รายการคนขับลา', emoji: '🙋‍♂️', rows: groups.driver_leave, isAvailability: true },
         { key: 'vehicle_repair', label: 'รายการนำรถไปซ่อม', emoji: '🛠️', rows: groups.vehicle_repair, isAvailability: true }
       ];
@@ -2272,7 +2442,7 @@ function getIntegratedDailyReport(targetDate, opts) {
       if (current.length) pageBlocks.push(current);
 
       var totalPages = Math.max(pageBlocks.length, 1);
-      return pageBlocks.map(function(blocks, pageIndex) {
+      var builtPages = pageBlocks.map(function(blocks, pageIndex) {
         var out = buildDailyHeaderLines_(pageIndex + 1, totalPages, groups);
         blocks.forEach(function(block) {
           out.push('');
@@ -2299,6 +2469,11 @@ function getIntegratedDailyReport(targetDate, opts) {
           .replace(/[ \t]{2,}/g, ' ')
           .replace(/\n{3,}/g, '\n\n')
           .trim();
+      });
+      var finalPages = splitPagesByLimit_(builtPages);
+      var finalTotal = finalPages.length;
+      return finalPages.map(function(pg, idxPage) {
+        return pg.replace(/📄 หน้า \d+\/\d+/, '📄 หน้า ' + (idxPage + 1) + '/' + finalTotal);
       });
     }
 
