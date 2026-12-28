@@ -641,20 +641,51 @@ openModalA11y('admin-panel-modal');
     // ----------------------------
 
     switchAdminTab('day-off-drivers');
-    loadAdminPanelData();
+    const cached = window.__VB_LIVE_CACHE__;
+    if (cached && cached.ok) {
+        if (typeof renderAdminDrivers === 'function') renderAdminDrivers(cached.drivers);
+        if (typeof renderAdminVehicles === 'function') renderAdminVehicles(cached.vehicles);
+        loadAdminPanelData({ silent: true });
+    } else {
+        loadAdminPanelData();
+    }
 };
 
-async function loadAdminPanelData() {
-    if (window.__VB_LIVE_BUSY__) return;
-    const reqToken = Date.now(); window.__VB_LIVE_TOKEN__ = reqToken; window.__VB_LIVE_BUSY__ = true;
-    try {
-        const res = await googleScriptRunLimited('apiGetAdminPanelData');
-        if (window.__VB_LIVE_TOKEN__ !== reqToken) return;
-        if (!res.ok) throw new Error(res.error);
-        window.__VB_LIVE_CACHE__ = res; window.__VB_LIVE_CACHE_AT__ = Date.now();
-        if (typeof renderAdminDrivers === 'function') renderAdminDrivers(res.drivers);
-        if (typeof renderAdminVehicles === 'function') renderAdminVehicles(res.vehicles);
-    } catch (e) { console.error(e); } finally { window.__VB_LIVE_BUSY__ = false; }
+function loadAdminPanelData(options) {
+    const opts = options || {};
+    const force = opts.force === true;
+    if (!force && window.__VB_LIVE_PROMISE__) {
+        return window.__VB_LIVE_PROMISE__;
+    }
+    if (force) {
+        window.__VB_LIVE_CACHE_AT__ = 0;
+    }
+    const reqToken = Date.now() + Math.random();
+    window.__VB_LIVE_TOKEN__ = reqToken;
+    window.__VB_LIVE_BUSY__ = true;
+    const promise = (async () => {
+        try {
+            const res = await googleScriptRunLimited('apiGetAdminPanelData');
+            if (window.__VB_LIVE_TOKEN__ !== reqToken) return window.__VB_LIVE_CACHE__ || null;
+            if (!res || !res.ok) throw new Error(res ? res.error : 'Empty response');
+            window.__VB_LIVE_CACHE__ = res;
+            window.__VB_LIVE_CACHE_AT__ = Date.now();
+            if (typeof renderAdminDrivers === 'function') renderAdminDrivers(res.drivers);
+            if (typeof renderAdminVehicles === 'function') renderAdminVehicles(res.vehicles);
+            return res;
+        } catch (e) {
+            if (!opts.silent) console.error(e);
+            else console.warn('[AdminPanel] background refresh failed:', e);
+            return null;
+        } finally {
+            if (window.__VB_LIVE_TOKEN__ === reqToken) {
+                window.__VB_LIVE_BUSY__ = false;
+                window.__VB_LIVE_PROMISE__ = null;
+            }
+        }
+    })();
+    window.__VB_LIVE_PROMISE__ = promise;
+    return promise;
 }
 
 function getAvailabilityStatusUiMeta(status, isVehicle) {
@@ -978,7 +1009,7 @@ window.submitSuspend = async function(e) {
             loadCalendarView(window.calendarState.currentYear, window.calendarState.currentMonth);
         }
         if (typeof loadAdminPanelData === 'function') {
-            await loadAdminPanelData();
+            await loadAdminPanelData({ force: true });
         }
         // 🍓 รีเฟรชเรดาร์
         if (typeof window.loadLiveStatusData === 'function') window.loadLiveStatusData();
@@ -1153,14 +1184,14 @@ window.executeToggle = async function(type, id, nextActive, btn) {
             else card.classList.add('inactive');
         }
 
-        // 🍓 BERRY FIX v2: refresh AdminPanel ก่อน (มี live inject อยู่แล้วใน loadAdminPanelData)
-        // ไม่ต้องเรียก loadLiveStatusData แยกเพราะ loadAdminPanelData ใหม่เรียก apiGetLiveStatus ด้วยแล้ว
+        // 🍓 BERRY FIX v2: refresh AdminPanel ด้วย force แล้ว sync Radar จาก cache เดียวกัน
         if (typeof loadAdminPanelData === 'function') {
-            loadAdminPanelData().catch(e => console.warn('[Toggle] AdminPanel refresh fail:', e));
-        }
-
-        // 🍓 BERRY FIX v2: sync Radar panel ด้วยเสมอ — ทำงานอิสระจาก AdminPanel
-        if (typeof window.loadLiveStatusData === 'function') {
+            loadAdminPanelData({ force: true })
+                .then(() => {
+                    if (typeof renderRadarFromSharedCache === 'function') renderRadarFromSharedCache();
+                })
+                .catch(e => console.warn('[Toggle] AdminPanel refresh fail:', e));
+        } else if (typeof window.loadLiveStatusData === 'function') {
             window.loadLiveStatusData();
         } else if (typeof window.loadLiveStatus === 'function') {
             window.loadLiveStatus();
@@ -7250,7 +7281,7 @@ window.closeAvailBlock = async function(id, event, btnEl, blockKind) {
     }
 
     if (typeof loadAdminPanelData === 'function') {
-      await loadAdminPanelData();
+      await loadAdminPanelData({ force: true });
     }
 
     if (typeof loadCalendarView === 'function' && window.calendarState) {
@@ -8910,7 +8941,7 @@ window.handleAssignmentEarlyClose = async function () {
       }
     }
     if (typeof loadAdminPanelData === 'function') {
-      loadAdminPanelData().catch(function(e) { console.warn('[EarlyClose] AdminPanel refresh fail:', e); });
+      loadAdminPanelData({ force: true }).catch(function(e) { console.warn('[EarlyClose] AdminPanel refresh fail:', e); });
     }
 
     console.log('[AssignmentEarlyClose] success bookingId=', bId);
@@ -9556,6 +9587,12 @@ function initializeApp(options) {
       } catch (e) {
         console.warn('renderCalendar warning:', e);
       }
+
+      setTimeout(() => {
+        if (!window.__VB_LIVE_CACHE__ && typeof loadAdminPanelData === 'function') {
+          loadAdminPanelData({ prefetch: true, silent: true }).catch(() => {});
+        }
+      }, 800);
 
       return true;
 

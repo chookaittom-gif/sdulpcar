@@ -5094,20 +5094,22 @@ function getDriverList() {
 
 function apiGetAdminPanelData() {
   try {
-    const driversRes = getDriversFromAdmin_();
+    const cached = cacheGet_(ADMIN_PANEL_CACHE_KEY);
+    if (cached && cached.ok) return cached;
+
+    const settings = readAllSettings_();
+    const driversRes = getDriversFromAdmin_(settings);
     const driversRaw = driversRes.ok ? driversRes.drivers : [];
-    const vehiclesRes = getAllVehiclePlatesFromSettings();
+    const vehiclesRes = getAllVehiclePlatesFromSettings(settings);
     const vehiclesRaw = vehiclesRes.ok ? vehiclesRes.all : [];
 
-    const dStatusKv = readSettingKV_('DriverStatus');
-    const dStatusMap = parseBoolMap_(dStatusKv.val);
-    const vStatusKv = readSettingKV_('VehicleAvailability');
-    const vStatusMap = parseBoolMap_(vStatusKv.val);
+    const dStatusMap = parseBoolMap_(settings['DriverStatus'] ? settings['DriverStatus'].val : '');
+    const vStatusMap = parseBoolMap_(settings['VehicleAvailability'] ? settings['VehicleAvailability'].val : '');
 
     // 🍓 BERRY FIX: ใช้แหล่งข้อมูลเดียวกับ Radar เสมอ
     // FIX-PERF: เรียก buildRadarContext_ ครั้งเดียว แล้วใช้ทั้ง liveMap + vehicleRepairBlockMap
     const radarCtxShared = buildRadarContext_();
-    const liveRes = buildRadarData.fromCtx ? buildRadarData.fromCtx(radarCtxShared) : buildRadarData();
+    const liveRes = buildRadarDataFromCtx_(radarCtxShared);
     const liveDriversMap = {};
     const liveVehiclesMap = {};
 
@@ -5255,7 +5257,9 @@ function apiGetAdminPanelData() {
       };
     });
 
-    return { ok: true, drivers: drivers, vehicles: vehicles };
+    const result = { ok: true, drivers: drivers, vehicles: vehicles };
+    cachePut_(ADMIN_PANEL_CACHE_KEY, result, ADMIN_PANEL_CACHE_SEC);
+    return result;
   } catch (e) {
     Logger.log('apiGetAdminPanelData Error: ' + e.stack);
     return { ok: false, error: e.message };
@@ -5478,9 +5482,13 @@ function cacheDelete_(key){
   cacheDeleteLarge_(key);
 }
 
+const ADMIN_PANEL_CACHE_KEY = 'VB_ADMIN_PANEL_DATA_V1';
+const ADMIN_PANEL_CACHE_SEC = 30;
+
 function clearInitialCache_() {
   cacheDeleteLarge_(INITIAL_DATA_CACHE_KEY);
-  Logger.log('CACHE CLEAR key=' + INITIAL_DATA_CACHE_KEY);
+  try { CacheService.getScriptCache().remove(ADMIN_PANEL_CACHE_KEY); } catch (e) {}
+  Logger.log('CACHE CLEAR key=' + INITIAL_DATA_CACHE_KEY + ',' + ADMIN_PANEL_CACHE_KEY);
   return true;
 }
 
@@ -11247,8 +11255,8 @@ function isTargetActiveRightNow(startAt, endAt) {
   return buildRadarStatus(resolved.key, 'พร้อมปฏิบัติงาน');
 }
 
-function buildRadarData() {
-  var ctx = buildRadarContext_();
+function buildRadarDataFromCtx_(ctx) {
+  ctx = ctx || buildRadarContext_();
   var tz = (ctx && ctx.tz) ? ctx.tz : 'Asia/Bangkok';
   var now = (ctx && ctx.now instanceof Date) ? ctx.now : getServerNowBangkok_();
   var yearBE = parseInt(Utilities.formatDate(now, tz, 'yyyy'), 10) + 543;
@@ -11304,6 +11312,11 @@ function buildRadarData() {
     vehicles: vehicles
   };
 }
+
+function buildRadarData() {
+  return buildRadarDataFromCtx_(buildRadarContext_());
+}
+buildRadarData.fromCtx = buildRadarDataFromCtx_;
 
 function apiGetLiveStatus() {
   try {
