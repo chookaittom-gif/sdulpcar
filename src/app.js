@@ -926,6 +926,7 @@ window.submitSuspend = async function(e) {
     const driverSelect = document.getElementById('suspend-driver');
     const assignedDriver = (type === 'vehicle' && driverSelect) ? driverSelect.value : '';
 
+    let savedOk = false;
     try {
         const saveBlock = (confirmOverlap) => (type === 'vehicle' && assignedDriver)
             ? googleScriptRun('saveMaintenanceAvailability', {
@@ -953,10 +954,21 @@ window.submitSuspend = async function(e) {
             blockRes = await saveBlock(true);
         }
         if (!blockRes || !blockRes.ok) throw new Error(blockRes ? blockRes.error : 'Failed to create block');
+        savedOk = true;
+    } catch (err) {
+        if (typeof showToast === 'function') showToast('Error: ' + err.message, 'error');
+        return;
+    } finally {
+        setBtnLoading(submitBtn, false);
+        if (typeof syncAllThaiDateInputs === 'function') syncAllThaiDateInputs();
+    }
 
-        closeModalA11y('suspend-modal');
-        if (typeof showToast === 'function') showToast('บันทึกข้อมูลเรียบร้อยค่ะ 🗓️', 'success');
-        
+    if (!savedOk) return;
+
+    closeModalA11y('suspend-modal');
+    if (typeof showToast === 'function') showToast('บันทึกข้อมูลเรียบร้อยค่ะ 🗓️', 'success');
+
+    try {
         await refreshBookingUiAfterMutation({ forceSync: true });
 
         await googleScriptRun('apiRefreshDashboard'); 
@@ -969,11 +981,8 @@ window.submitSuspend = async function(e) {
         }
         // 🍓 รีเฟรชเรดาร์
         if (typeof window.loadLiveStatusData === 'function') window.loadLiveStatusData();
-    } catch (err) {
-        if (typeof showToast === 'function') showToast('Error: ' + err.message, 'error');
-    } finally {
-        setBtnLoading(submitBtn, false);
-        if (typeof syncAllThaiDateInputs === 'function') syncAllThaiDateInputs();
+    } catch (refreshErr) {
+        console.warn('[submitSuspend] post-save refresh failed:', refreshErr);
     }
 };
 
