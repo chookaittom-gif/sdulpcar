@@ -5853,8 +5853,8 @@ footer.footer .developer {
 }
 .service-center-fields .form-group { margin: 0 !important; }
 #suspend-modal .repair-modal-wide {
-  width: min(640px, 92vw) !important;
-  max-width: min(640px, 92vw) !important;
+  width: min(700px, 92vw) !important;
+  max-width: min(700px, 92vw) !important;
   max-height: min(92vh, 760px) !important;
 }
 
@@ -5895,6 +5895,23 @@ footer.footer .developer {
 #suspend-service-center-fields,
 #suspend-form .modal-body > .form-group:last-of-type {
   grid-column: 1 / -1 !important;
+}
+#suspend-start,
+#suspend-end {
+  flex: 1 1 52% !important;
+  width: auto !important;
+  min-width: 0 !important;
+}
+#suspend-start-time,
+#suspend-end-time {
+  flex: 1 1 48% !important;
+  width: auto !important;
+  min-width: 140px !important;
+}
+#suspend-modal select.form-control {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  padding-right: 2.6rem !important;
 }
 #suspend-modal .modal-content {
   display: flex !important;
