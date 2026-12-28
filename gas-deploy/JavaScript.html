@@ -4663,15 +4663,26 @@ function showDayBookings(dateStr) {
     if (header) header.className = 'modal-header modal-header-primary';
     title.innerHTML = `📅 รายการทั้งหมดวันที่ ${formatDate(dateStr)}`;
 
-    // 🍓 [BERRY FIX] จัดกลุ่มใหม่ แยก block (ลา/ซ่อม) ออกมาให้ชัดเจน
+    function isDriverRepairTrip(b) {
+        const phase = String(b?.tripPhase || '').trim().toLowerCase();
+        if (phase === 'dropoff' || phase === 'pickup' || phase === 'pickup_support') return true;
+        const txt = String(b?.reason || b?.note || b?.workName || b?.project || b?.purpose || '').toLowerCase();
+        return txt.includes('ซ่อม') || txt.includes('repair') || txt.includes('maintenance');
+    }
+
+    // 🍓 [BERRY FIX] จัดกลุ่มใหม่ แยกพนักงานลา / รถส่งซ่อม ออกมาให้ชัดเจน
     const groups = {
         approved: dayBookings.filter(b => {
             const s = normalizeClientStatus(b.status || 'pending');
             return s === 'approved';
         }),
-        blocks: dayBookings.filter(b => {
+        driverLeave: dayBookings.filter(b => {
             const s = normalizeClientStatus(b.status || 'pending');
-            return s === 'driver_block' || s === 'vehicle_block';
+            return s === 'driver_block' && !isDriverRepairTrip(b);
+        }),
+        vehicleRepair: dayBookings.filter(b => {
+            const s = normalizeClientStatus(b.status || 'pending');
+            return s === 'vehicle_block' || (s === 'driver_block' && isDriverRepairTrip(b));
         }),
         pending: dayBookings.filter(b => normalizeClientStatus(b.status || 'pending') === 'pending'),
         other: dayBookings.filter(b => {
@@ -4693,7 +4704,7 @@ function showDayBookings(dateStr) {
         let badgeColor = '#64748b'; // default
         let badgeBg = '#f1f5f9';
 
-        if (s_key === 'driver_block') {
+        if (s_key === 'driver_block' && !isDriverRepairTrip(booking)) {
             titleText = `<span style="color:#c2410c;">[พนักงานลา]</span> ${escapeHtml(booking.driver || booking.name || 'ไม่ระบุชื่อ')}`;
             if (booking.reason || booking.note) titleText += ` <span style="font-size:0.85em;color:#64748b;font-weight:normal;">(${escapeHtml(booking.reason || booking.note)})</span>`;
             iconHtml = '👤';
@@ -4701,11 +4712,22 @@ function showDayBookings(dateStr) {
             statusDisplay = 'พนักงานลา';
             badgeColor = '#c2410c';
             badgeBg = '#ffedd5';
+        } else if (s_key === 'driver_block') {
+            titleText = `<span style="color:#991b1b;">[นำรถไปซ่อม]</span> ${escapeHtml(booking.driver || booking.name || 'ไม่ระบุชื่อ')}`;
+            if (booking.reason || booking.note) titleText += ` <span style="font-size:0.85em;color:#64748b;font-weight:normal;">(${escapeHtml(booking.reason || booking.note)})</span>`;
+            iconHtml = '🔧';
+            placeHtml = '';
+            statusDisplay = 'นำรถไปซ่อม';
+            badgeColor = '#991b1b';
+            badgeBg = '#fee2e2';
         } else if (s_key === 'vehicle_block') {
             titleText = `<span style="color:#991b1b;">[แจ้งซ่อม/รถไม่ว่าง]</span> ${escapeHtml(booking.plate || booking.vehicle || 'ไม่ระบุทะเบียน')}`;
             if (booking.reason || booking.note) titleText += ` <span style="font-size:0.85em;color:#64748b;font-weight:normal;">(${escapeHtml(booking.reason || booking.note)})</span>`;
             iconHtml = '🔧';
-            placeHtml = ''; // ซ่อมระบุสถานที่ไม่ได้
+            const assignedDrv = String(booking.assignedDriver || '').trim();
+            placeHtml = (assignedDrv && assignedDrv !== '-')
+                ? `👤 ผู้นำรถไปซ่อม: ${escapeHtml(assignedDrv)}`
+                : '';
             statusDisplay = 'รถไม่ว่าง (ซ่อม)';
             badgeColor = '#991b1b';
             badgeBg = '#fee2e2';
@@ -4770,7 +4792,8 @@ function showDayBookings(dateStr) {
 
     details.innerHTML =
         createGroupHtml(groups.approved, 'อนุมัติแล้ว', '#10b981') +
-        createGroupHtml(groups.blocks, 'วันลาดังกล่าว / รถส่งซ่อม', '#ef4444') +
+        createGroupHtml(groups.driverLeave, 'พนักงานลา', '#ea580c') +
+        createGroupHtml(groups.vehicleRepair, 'รถส่งซ่อม', '#ef4444') +
         createGroupHtml(groups.pending, 'รออนุมัติ', '#f59e0b') +
         createGroupHtml(groups.other, 'อื่นๆ', '#64748b');
 
