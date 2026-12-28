@@ -2389,7 +2389,14 @@ function getIntegratedDailyReport(targetDate, opts) {
             });
           }
         }
-        out.push('📝 ' + escapeTgText_(item.reason || 'ส่งซ่อมบำรุง'));
+        var repairReason = String(item.reason || '')
+          .split(/\s*\|\s*/)
+          .filter(function(part) {
+            var p = part.trim();
+            return p && p.indexOf('พนักงานไปส่งคนขับไปรับรถ:') !== 0;
+          })
+          .join(' | ');
+        out.push('📝 ' + escapeTgText_(repairReason || 'ส่งซ่อมบำรุง'));
       } else {
         var vLine = buildVehicleLine_(item.resourceId, item.assignedDriver);
         out.push(vLine || ('🚐 ' + escapeTgText_(item.resourceId || '-')));
