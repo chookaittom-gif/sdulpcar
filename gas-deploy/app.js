@@ -4524,7 +4524,10 @@ function renderCalendarKPI(opts = {}) {
     const counts = { approved: 0, pending: 0, rejected: 0, cancelled: 0, driver_special_approved: 0, other: 0 };
 
     rows.forEach(r => {
+        const rawStatus = String(r?.status || '').trim().toLowerCase();
+        if (rawStatus === 'driver_block' || rawStatus === 'vehicle_block') return;
         const k = normalizeClientStatus(r?.status || 'pending');
+        if (k === 'driver_block' || k === 'vehicle_block') return;
         if (counts[k] !== undefined) {
             counts[k]++;
         } else {
@@ -6591,7 +6594,7 @@ function renderActivityDetailsContent(b) {
       badgeHtml = '<span style="background:white; color:#991b1b; padding:4px 12px; border-radius:20px; font-size:0.9rem; display:flex; align-items:center; gap:4px; box-shadow:0 2px 5px rgba(0,0,0,0.1); white-space:nowrap;">🛠 ส่งซ่อม/นำรถไปซ่อม</span>';
       mainTitle = 'นำรถไปซ่อมบำรุง / ติดภารกิจ';
     } else {
-      badgeHtml = '<span style="background:white; color:#ea580c; padding:4px 12px; border-radius:20px; font-size:0.9rem; display:flex; align-items:center; gap:4px; box-shadow:0 2px 5px rgba(0,0,0,0.1); white-space:nowrap;">⏸ พนักงานลา/พักงาน</span>';
+      badgeHtml = '<span style="background:white; color:#0f766e; padding:4px 12px; border-radius:20px; font-size:0.9rem; display:flex; align-items:center; gap:4px; box-shadow:0 2px 5px rgba(0,0,0,0.1); white-space:nowrap;">⏸ พนักงานลา/พักงาน</span>';
       mainTitle = 'บันทึกการลางาน';
     }
   } else if (statusKey === 'vehicle_block') {
@@ -6654,7 +6657,7 @@ function renderActivityDetailsContent(b) {
     labelType = '📋 สถานะ:';
     labelProj = '💬 สาเหตุ/หมายเหตุ:';
     const isRepair = String(b.purpose || b.reason || b.workName || b.project || '').indexOf('ซ่อม') !== -1;
-    purposeHtml = isRepair ? '<span style="color:#991b1b; font-weight:700;">ส่งซ่อม/นำรถไปซ่อม</span>' : '<span style="color:#ea580c; font-weight:700;">พักงาน / ลางาน</span>';
+    purposeHtml = isRepair ? '<span style="color:#991b1b; font-weight:700;">ส่งซ่อม/นำรถไปซ่อม</span>' : '<span style="color:#0f766e; font-weight:700;">พักงาน / ลางาน</span>';
     destHtml = '-';
     vehicleDisplay = '-';
     paxHtml = '-';
@@ -6875,7 +6878,11 @@ function renderActivityDetailsContent(b) {
   if (isBlockEvent && isAdminLevel) {
     const isClosed = b.isClosed === true || String(b.blockStatus || '').toLowerCase() === 'closed';
     if (!isClosed) {
-      btns += `<button type="button" class="btn btn-danger" style="flex:1 1 auto; min-height:44px; font-size:0.95rem; font-weight:700; display:flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap; padding:8px 12px; border:none; border-radius:10px; outline:none; box-shadow:0 4px 6px rgba(220,38,38,0.2);" onclick="closeAvailBlock('${id}', event, this)"><span style="font-size:1.15em;">🏁</span> ปิดงาน</button>`;
+      const isLeaveBlock = statusKey === 'driver_block' && String(b.purpose || b.reason || b.workName || b.project || '').indexOf('ซ่อม') === -1;
+      const closeKind = isLeaveBlock ? 'leave' : 'repair';
+      const closeBtnIcon = isLeaveBlock ? '✅' : '🔧';
+      const closeBtnText = isLeaveBlock ? 'ปิดวันลา' : 'ปิดงานซ่อม';
+      btns += `<button type="button" class="btn btn-danger" style="flex:1 1 auto; min-height:44px; font-size:0.95rem; font-weight:700; display:flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap; padding:8px 12px; border:none; border-radius:10px; outline:none; box-shadow:0 4px 6px rgba(220,38,38,0.2);" onclick="closeAvailBlock('${id}', event, this, '${closeKind}')"><span style="font-size:1.15em;">${closeBtnIcon}</span> ${closeBtnText}</button>`;
     }
   }
 
@@ -7069,7 +7076,7 @@ window.showCustomConfirm = function(title, text, confirmText = 'ยืนยั�
 
 // ANCHOR: closeAvailBlock
 // แทนที่ทั้งฟังก์ชันเดิมด้วยตัวนี้
-window.closeAvailBlock = async function(id, event, btnEl) {
+window.closeAvailBlock = async function(id, event, btnEl, blockKind) {
   let loadingTimer = null;
   let shouldHideLoading = false;
 
@@ -7094,10 +7101,23 @@ window.closeAvailBlock = async function(id, event, btnEl) {
   var oldDisabled = btn ? btn.disabled : false;
   var adminName = (window.currentUser && window.currentUser.name) ? window.currentUser.name : 'Admin';
 
+  let resolvedKind = String(blockKind || '').trim().toLowerCase();
+  if (!resolvedKind && Array.isArray(window.allBookingsData)) {
+    const matched = window.allBookingsData.find(x => String(x?.bookingId || x?.id || '').trim() === bookingId);
+    if (matched) {
+      const st = String(matched.status || '').trim().toLowerCase();
+      const rs = String(matched.purpose || matched.reason || matched.workName || matched.project || '');
+      resolvedKind = (st === 'driver_block' && rs.indexOf('ซ่อม') === -1) ? 'leave' : 'repair';
+    }
+  }
+  const isLeaveKind = resolvedKind === 'leave';
+
   const isConfirmed = await showCustomConfirm(
-    'ยืนยันปิดงานก่อนเวลา',
-    'เมื่อยืนยันแล้ว ระบบจะ soft close งานนี้ทันที และรถ/พนักงานขับรถจะกลับมาใช้งานได้ตามจริง โดยไม่ส่ง Telegram สำหรับ flow นี้',
-    '🏁 ยืนยันปิดงาน',
+    isLeaveKind ? 'ยืนยันปิดวันลา' : 'ยืนยันปิดงานซ่อม',
+    isLeaveKind
+      ? 'เมื่อยืนยันแล้ว ระบบจะปิดรายการลานี้ทันที พนักงานขับรถจะกลับมาพร้อมใช้งานและไม่แจ้งเตือนในสรุปตี 5 (ไม่ส่ง Telegram ทันที)'
+      : 'เมื่อยืนยันแล้ว ระบบจะปิดรายการซ่อมนี้ทันที รถและพนักงานขับรถจะกลับมาใช้งานได้ตามจริง (ไม่ส่ง Telegram ทันที)',
+    isLeaveKind ? '✅ ยืนยันปิดวันลา' : '🔧 ยืนยันปิดงานซ่อม',
     'ยกเลิก',
     '#dc2626'
   );
@@ -7126,7 +7146,7 @@ window.closeAvailBlock = async function(id, event, btnEl) {
     var res = await googleScriptRun('closeAvailabilityBlock', {
       bookingId: bookingId,
       closedBy: adminName,
-      closeNote: 'ปิดงานก่อนเวลา เนื่องจากภารกิจเสร็จเร็วกว่ากำหนด',
+      closeNote: isLeaveKind ? 'ปิดวันลาก่อนกำหนด' : 'ปิดงานซ่อมก่อนเวลา รถพร้อมใช้งานแล้ว',
       noTelegram: true
     });
 
