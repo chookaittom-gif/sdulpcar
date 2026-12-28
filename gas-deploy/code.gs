@@ -2126,12 +2126,18 @@ function getIntegratedDailyReport(targetDate, opts) {
             tripPhase: avCol('tripPhase', 14)
           };
           var pairedRepairDrivers = {};
+          var vehiclePlateByCreatedAt = {};
 
           // Pass 1: vehicle_repair
           for (var a1 = 1; a1 < avData.length; a1++) {
             var vr = avData[a1];
             var vType = String(vr[avIdx.resourceType] || '').trim().toLowerCase();
             if (vType !== 'vehicle') continue;
+            var vcAllKey = avIdx.createdAt > -1 ? createdAtKey_(vr[avIdx.createdAt]) : '';
+            var vPlateText = cleanText_(vr[avIdx.resourceId], '');
+            if (vcAllKey && vPlateText && !vehiclePlateByCreatedAt[vcAllKey]) {
+              vehiclePlateByCreatedAt[vcAllKey] = vPlateText;
+            }
             var vStatus = avIdx.status > -1 ? String(vr[avIdx.status] || '').trim().toLowerCase() : '';
             if (vStatus === 'closed') continue;
 
@@ -2228,11 +2234,32 @@ function getIntegratedDailyReport(targetDate, opts) {
                   driver: dResId,
                   time: dParsedSt
                 });
+              } else {
+                var dIsAllDaySub = isRawTimeEmpty_(dRawSt) && (isRawTimeEmpty_(dRawEt) || dParsedEt === '23:59');
+                groups.vehicle_repair.push({
+                  kind: 'vehicle_repair',
+                  resourceId: (dcKey && vehiclePlateByCreatedAt[dcKey]) || '-',
+                  assignedDriver: dResId,
+                  startDateRaw: dsRaw,
+                  endDateRaw: deRaw,
+                  startISO: dsIso,
+                  endISO: deIso,
+                  startTime: dParsedSt,
+                  endTime: dParsedEt,
+                  isAllDay: dIsAllDaySub,
+                  reason: dReason || 'ส่งซ่อมบำรุง',
+                  tripPhase: 'repair',
+                  createdAtKey: dcKey,
+                  subTrips: [{
+                    phase: dPhase,
+                    driver: dResId,
+                    time: dParsedSt
+                  }]
+                });
               }
               continue;
             }
 
-            if (dReason.indexOf('ซ่อม') !== -1) continue;
             if (dcKey && pairedRepairDrivers['ts|' + dcKey + '|' + dNorm]) continue;
             if (pairedRepairDrivers['rng|' + dsIso + '|' + deIso + '|' + dNorm + '|' + dReason]) continue;
 
