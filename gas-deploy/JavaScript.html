@@ -809,12 +809,12 @@ window.switchAdminTab = function(targetId) {
 let activeSuspendBtn = null;
 
 window.openSuspendModal = function(type, id, btn) {
+    document.getElementById('suspend-form').reset();
     document.getElementById('suspend-type').value = type;
     document.getElementById('suspend-id').value = id;
     document.getElementById('suspend-title').innerHTML = type === 'driver'
         ? `🙋‍♂️ ระบุวันลา: ${escapeHtml(id)}`
         : `🛠 ส่งรถซ่อม: ${escapeHtml(id)}`;
-    document.getElementById('suspend-form').reset();
 
     // 🍓 BERRY FIX v2: force Bangkok timezone แทน client tzOffset
     // sv-SE locale = yyyy-MM-dd format ตรงกับ ISO date โดยไม่ต้องตัด T
@@ -833,10 +833,23 @@ window.openSuspendModal = function(type, id, btn) {
         if (type === 'vehicle') {
             driverWrap.style.display = 'block';
             driverSelect.required = true;
+            driverSelect.disabled = false;
         } else {
             driverWrap.style.display = 'none';
             driverSelect.required = false;
+            driverSelect.disabled = true;
         }
+    }
+
+    const scFields = document.getElementById('suspend-service-center-fields');
+    if (scFields) {
+        const scHidden = scFields.style.display === 'none';
+        scFields.querySelectorAll('input, select, textarea').forEach(el => {
+            if (scHidden) {
+                el.required = false;
+                el.disabled = true;
+            }
+        });
     }
 
     // Reset Time & Quick Buttons
@@ -866,8 +879,10 @@ window.submitSuspend = async function(e) {
     
     const sEl = document.getElementById('suspend-start');
     const eEl = document.getElementById('suspend-end');
-    const start = sEl ? (sEl.dataset.iso || sEl.value) : '';
-    const end = eEl ? (eEl.dataset.iso || eEl.value) : '';
+    const rawStart = sEl ? (sEl.dataset.iso || sEl.value) : '';
+    const rawEnd = eEl ? (eEl.dataset.iso || eEl.value) : '';
+    const start = (typeof normalizeClientDateISO === 'function' ? normalizeClientDateISO(rawStart) : '') || rawStart;
+    const end = (typeof normalizeClientDateISO === 'function' ? normalizeClientDateISO(rawEnd) : '') || rawEnd;
     const reason = document.getElementById('suspend-reason').value;
 
     const stEl = document.getElementById('suspend-start-time');
@@ -875,8 +890,24 @@ window.submitSuspend = async function(e) {
     let startTime = stEl ? stEl.value : '';
     let endTime = etEl ? etEl.value : '';
 
+    if (!start || !end) {
+        if (typeof showToast === 'function') showToast('กรุณาระบุวันที่เริ่มและวันที่สิ้นสุดให้ถูกต้องค่ะ', 'error');
+        if (typeof syncAllThaiDateInputs === 'function') syncAllThaiDateInputs();
+        return;
+    }
+    if (end < start) {
+        if (typeof showToast === 'function') showToast('วันที่สิ้นสุดต้องไม่ก่อนวันที่เริ่มต้นค่ะ', 'error');
+        if (typeof syncAllThaiDateInputs === 'function') syncAllThaiDateInputs();
+        return;
+    }
     if ((startTime && !endTime) || (!startTime && endTime)) {
         if (typeof showToast === 'function') showToast('กรุณาระบุเวลาให้ครบทั้งเวลาเริ่มและเวลาสิ้นสุดค่ะ', 'error');
+        if (typeof syncAllThaiDateInputs === 'function') syncAllThaiDateInputs();
+        return;
+    }
+    if (start === end && startTime && endTime && endTime <= startTime) {
+        if (typeof showToast === 'function') showToast('เวลาสิ้นสุดต้องมากกว่าเวลาเริ่มต้นค่ะ', 'error');
+        if (typeof syncAllThaiDateInputs === 'function') syncAllThaiDateInputs();
         return;
     }
     
@@ -943,6 +974,7 @@ window.submitSuspend = async function(e) {
         if (typeof showToast === 'function') showToast('Error: ' + err.message, 'error');
     } finally {
         setBtnLoading(submitBtn, false);
+        if (typeof syncAllThaiDateInputs === 'function') syncAllThaiDateInputs();
     }
 };
 

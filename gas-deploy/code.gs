@@ -1861,12 +1861,14 @@ function getIntegratedDailyReport(targetDate, opts) {
         '✅ อนุมัติ: ' + statGroups.approved.length + ' รายการ',
         '⚡ พิเศษ: ' + statGroups.driver_special_approved.length + ' รายการ',
         '❌ ไม่อนุมัติ: ' + statGroups.rejected.length + ' รายการ',
-        '🚫 ยกเลิก: ' + statGroups.cancelled.length + ' รายการ'
+        '🚫 ยกเลิก: ' + statGroups.cancelled.length + ' รายการ',
+        '🙋‍♂️ คนขับลา: ' + (statGroups.driver_leave ? statGroups.driver_leave.length : 0) + ' รายการ',
+        '🛠️ นำรถไปซ่อม: ' + (statGroups.vehicle_repair ? statGroups.vehicle_repair.length : 0) + ' รายการ'
       ];
     }
 
     function buildNoJobMessage_() {
-      var emptyGroups = { pending: [], approved: [], driver_special_approved: [], rejected: [], cancelled: [] };
+      var emptyGroups = { pending: [], approved: [], driver_special_approved: [], rejected: [], cancelled: [], driver_leave: [], vehicle_repair: [] };
       var out = buildDailyHeaderLines_(1, 1, emptyGroups);
       out.push('');
       out.push('━━━━━━━━━━━━━━');
@@ -1889,9 +1891,7 @@ function getIntegratedDailyReport(targetDate, opts) {
           '🤖 รายงานอัตโนมัติ ' + reportTime + ' น.'
         ].join('\n');
 
-    if (data.length < 2) return opts.skipIfNoActive ? returnDailyPages_([]) : returnDailyPages_([buildNoJobMessage_()]);
-
-    var h = data[0].map(function(x) { return String(x).trim(); });
+    var h = data.length >= 2 ? data[0].map(function(x) { return String(x).trim(); }) : [];
     var idx = {
       status: h.indexOf('สถานะ'),
       name: h.indexOf('ชื่อ-สกุล'),
@@ -1910,7 +1910,9 @@ function getIntegratedDailyReport(targetDate, opts) {
       approved: [],
       driver_special_approved: [],
       rejected: [],
-      cancelled: []
+      cancelled: [],
+      driver_leave: [],
+      vehicle_repair: []
     };
 
     function splitMultiValue_(v) {
@@ -1951,26 +1953,176 @@ function getIntegratedDailyReport(targetDate, opts) {
       return ['🕒 ' + sDateTH + ' ' + st + ' → ' + eDateTH + ' ' + et + ' น.'];
     }
 
-    for (var i = 1; i < data.length; i++) {
-      var r = data[i];
-      var sIso = (typeof parseDateToISO_ === 'function') ? parseDateToISO_(r[idx.startD]) : '';
-      var eIso = (typeof parseDateToISO_ === 'function') ? parseDateToISO_(r[idx.endD]) : (sIso || '');
-      var finalEndIso = eIso || sIso;
+    function isRawTimeEmpty_(v) {
+      if (v === null || v === undefined || v === '') return true;
+      if (typeof v === 'number' && v === 0) return true;
+      var sv = String(v).trim();
+      return !sv || sv === '0' || sv === '0.00' || sv === '0.0' || sv === '00:00';
+    }
 
-      if (!sIso || reportDateISO < sIso || reportDateISO > finalEndIso) continue;
+    function normDriverKey_(v) {
+      if (typeof normalizeRadarName_ === 'function') return normalizeRadarName_(v);
+      return String(v == null ? '' : v).replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+    }
 
-      var key = (typeof getStatusKeySafe_ === 'function') ? getStatusKeySafe_(r[idx.status]) : 'pending';
-      if (key === 'driver_claimed') key = 'pending';
-      if (key === 'approved_full' || key === 'approved_partial') key = 'approved';
-      if (!groups[key]) key = 'pending';
+    function createdAtKey_(v) {
+      if (Object.prototype.toString.call(v) === '[object Date]' && !isNaN(v.getTime())) {
+        return String(v.getTime());
+      }
+      return String(v == null ? '' : v).trim();
+    }
 
-      groups[key].push(r);
+    function escapeTgText_(v) {
+      return String(v == null ? '' : v)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    if (data.length >= 2) {
+      for (var i = 1; i < data.length; i++) {
+        var r = data[i];
+        var sIso = (typeof parseDateToISO_ === 'function') ? parseDateToISO_(r[idx.startD]) : '';
+        var eIso = (typeof parseDateToISO_ === 'function') ? parseDateToISO_(r[idx.endD]) : (sIso || '');
+        var finalEndIso = eIso || sIso;
+
+        if (!sIso || reportDateISO < sIso || reportDateISO > finalEndIso) continue;
+
+        var key = (typeof getStatusKeySafe_ === 'function') ? getStatusKeySafe_(r[idx.status]) : 'pending';
+        if (key === 'driver_claimed') key = 'pending';
+        if (key === 'approved_full' || key === 'approved_partial') key = 'approved';
+        if (!groups[key]) key = 'pending';
+
+        groups[key].push(r);
+      }
+    }
+
+    try {
+      var shAvail = ss.getSheetByName('Availability');
+      if (shAvail && shAvail.getLastRow() > 1 && shAvail.getLastColumn() > 0) {
+        var avData = _sheetApiGetValues_(shAvail, 1, 1, shAvail.getLastRow(), shAvail.getLastColumn(), 'getIntegratedDailyReport Availability read');
+        if (avData && avData.length >= 2) {
+          var avH = avData[0].map(function(x) { return String(x == null ? '' : x).trim(); });
+          var avCol = function(name, fallback) {
+            var k = avH.indexOf(name);
+            return k > -1 ? k : fallback;
+          };
+          var avIdx = {
+            resourceType: avCol('resourceType', 0),
+            resourceId: avCol('resourceId', 1),
+            startDate: avCol('startDate', 2),
+            startTime: avCol('startTime', 3),
+            endDate: avCol('endDate', 4),
+            endTime: avCol('endTime', 5),
+            reason: avCol('reason', 6),
+            createdAt: avCol('createdAt', 8),
+            assignedDriver: avCol('assignedDriver', 9),
+            status: avCol('status', 10),
+            tripPhase: avCol('tripPhase', 14)
+          };
+          var pairedRepairDrivers = {};
+
+          // Pass 1: vehicle_repair
+          for (var a1 = 1; a1 < avData.length; a1++) {
+            var vr = avData[a1];
+            var vType = String(vr[avIdx.resourceType] || '').trim().toLowerCase();
+            if (vType !== 'vehicle') continue;
+            var vStatus = avIdx.status > -1 ? String(vr[avIdx.status] || '').trim().toLowerCase() : '';
+            if (vStatus === 'closed') continue;
+
+            var vsRaw = vr[avIdx.startDate];
+            var veRaw = vr[avIdx.endDate];
+            var vsIso = (typeof parseDateToISO_ === 'function') ? parseDateToISO_(vsRaw) : '';
+            var veIso = ((typeof parseDateToISO_ === 'function') ? parseDateToISO_(veRaw) : '') || vsIso;
+            if (!vsIso || reportDateISO < vsIso || reportDateISO > veIso) continue;
+
+            var vRawSt = vr[avIdx.startTime];
+            var vRawEt = vr[avIdx.endTime];
+            var vParsedSt = (typeof parseTimeSafe_ === 'function') ? parseTimeSafe_(vRawSt) : cleanText_(vRawSt, '00:00');
+            var vParsedEt = (typeof parseTimeSafe_ === 'function') ? parseTimeSafe_(vRawEt) : cleanText_(vRawEt, '23:59');
+            var vIsAllDay = isRawTimeEmpty_(vRawSt) && (isRawTimeEmpty_(vRawEt) || vParsedEt === '23:59');
+            var vReason = cleanText_(vr[avIdx.reason], '');
+            var vAssigned = avIdx.assignedDriver > -1 ? cleanText_(vr[avIdx.assignedDriver], '') : '';
+            var vcKey = avIdx.createdAt > -1 ? createdAtKey_(vr[avIdx.createdAt]) : '';
+
+            groups.vehicle_repair.push({
+              kind: 'vehicle_repair',
+              resourceId: cleanText_(vr[avIdx.resourceId], '-'),
+              assignedDriver: vAssigned,
+              startDateRaw: vsRaw,
+              endDateRaw: veRaw,
+              startISO: vsIso,
+              endISO: veIso,
+              startTime: vParsedSt,
+              endTime: vParsedEt,
+              isAllDay: vIsAllDay,
+              reason: vReason || 'ส่งซ่อมบำรุง'
+            });
+
+            var repairDrivers = splitMultiValue_(vAssigned);
+            for (var rd = 0; rd < repairDrivers.length; rd++) {
+              var normD = normDriverKey_(repairDrivers[rd]);
+              if (!normD) continue;
+              if (vcKey) pairedRepairDrivers['ts|' + vcKey + '|' + normD] = true;
+              pairedRepairDrivers['rng|' + vsIso + '|' + veIso + '|' + normD + '|' + vReason] = true;
+            }
+          }
+
+          // Pass 2: driver_leave (exclude repair sub-trips and paired vehicle repair driver rows)
+          for (var a2 = 1; a2 < avData.length; a2++) {
+            var dr = avData[a2];
+            var dType = String(dr[avIdx.resourceType] || '').trim().toLowerCase();
+            if (dType !== 'driver') continue;
+            var dStatus = avIdx.status > -1 ? String(dr[avIdx.status] || '').trim().toLowerCase() : '';
+            if (dStatus === 'closed') continue;
+            var dPhase = avIdx.tripPhase > -1 ? String(dr[avIdx.tripPhase] || '').trim().toLowerCase() : '';
+            if (dPhase === 'dropoff' || dPhase === 'pickup' || dPhase === 'pickup_support') continue;
+
+            var dsRaw = dr[avIdx.startDate];
+            var deRaw = dr[avIdx.endDate];
+            var dsIso = (typeof parseDateToISO_ === 'function') ? parseDateToISO_(dsRaw) : '';
+            var deIso = ((typeof parseDateToISO_ === 'function') ? parseDateToISO_(deRaw) : '') || dsIso;
+            if (!dsIso || reportDateISO < dsIso || reportDateISO > deIso) continue;
+
+            var dReason = cleanText_(dr[avIdx.reason], '');
+            var dResId = cleanText_(dr[avIdx.resourceId], '-');
+            var dNorm = normDriverKey_(dResId);
+            var dcKey = avIdx.createdAt > -1 ? createdAtKey_(dr[avIdx.createdAt]) : '';
+            if (dReason.indexOf('ซ่อม') !== -1) continue;
+            if (dcKey && pairedRepairDrivers['ts|' + dcKey + '|' + dNorm]) continue;
+            if (pairedRepairDrivers['rng|' + dsIso + '|' + deIso + '|' + dNorm + '|' + dReason]) continue;
+
+            var dRawSt = dr[avIdx.startTime];
+            var dRawEt = dr[avIdx.endTime];
+            var dParsedSt = (typeof parseTimeSafe_ === 'function') ? parseTimeSafe_(dRawSt) : cleanText_(dRawSt, '00:00');
+            var dParsedEt = (typeof parseTimeSafe_ === 'function') ? parseTimeSafe_(dRawEt) : cleanText_(dRawEt, '23:59');
+            var dIsAllDay = isRawTimeEmpty_(dRawSt) && (isRawTimeEmpty_(dRawEt) || dParsedEt === '23:59');
+
+            groups.driver_leave.push({
+              kind: 'driver_leave',
+              resourceId: dResId,
+              startDateRaw: dsRaw,
+              endDateRaw: deRaw,
+              startISO: dsIso,
+              endISO: deIso,
+              startTime: dParsedSt,
+              endTime: dParsedEt,
+              isAllDay: dIsAllDay,
+              reason: dReason || 'ลาพักงาน'
+            });
+          }
+        }
+      }
+    } catch (availErr) {
+      Logger.log('getIntegratedDailyReport Availability error: ' + (availErr && availErr.message ? availErr.message : availErr));
     }
 
     var activeCount =
       groups.pending.length +
       groups.approved.length +
-      groups.driver_special_approved.length;
+      groups.driver_special_approved.length +
+      groups.driver_leave.length +
+      groups.vehicle_repair.length;
     var totalFound =
       activeCount +
       groups.rejected.length +
@@ -2014,6 +2166,44 @@ function getIntegratedDailyReport(targetDate, opts) {
     sortDailyRows_(groups.rejected);
     sortDailyRows_(groups.cancelled);
 
+    function sortAvailabilityItems_(items) {
+      items.sort(function(a, b) {
+        var ka = (a.startISO || '9999-12-31') + ' ' + (a.isAllDay ? '00:00' : (a.startTime || '99:99'));
+        var kb = (b.startISO || '9999-12-31') + ' ' + (b.isAllDay ? '00:00' : (b.startTime || '99:99'));
+        if (ka !== kb) return ka < kb ? -1 : 1;
+        return String(a.resourceId || '').localeCompare(String(b.resourceId || ''));
+      });
+    }
+
+    sortAvailabilityItems_(groups.driver_leave);
+    sortAvailabilityItems_(groups.vehicle_repair);
+
+    function buildAvailabilityTimeLine_(item) {
+      var sameDay = !!(item.startISO && item.endISO && item.startISO === item.endISO);
+      var sDateTH = (typeof fmtThaiDateSafe_ === 'function') ? fmtThaiDateSafe_(item.startDateRaw || item.startISO) : cleanText_(item.startISO, '-');
+      var eDateTH = (typeof fmtThaiDateSafe_ === 'function') ? fmtThaiDateSafe_(item.endDateRaw || item.endISO || item.startISO) : cleanText_(item.endISO || item.startISO, '-');
+      if (item.isAllDay) {
+        if (sameDay) return '🕒 ทั้งวัน';
+        return '🕒 ' + sDateTH + ' → ' + eDateTH + ' (ทั้งวัน)';
+      }
+      if (sameDay) return '🕒 ' + item.startTime + ' → ' + item.endTime + ' น.';
+      return '🕒 ' + sDateTH + ' ' + item.startTime + ' → ' + eDateTH + ' ' + item.endTime + ' น.';
+    }
+
+    function renderAvailabilityItemLines_(item, itemNo) {
+      var out = [];
+      out.push(itemNo + '. ' + buildAvailabilityTimeLine_(item));
+      if (item.kind === 'driver_leave') {
+        out.push('👤 ' + escapeTgText_(item.resourceId || '-'));
+        out.push('📝 ' + escapeTgText_(item.reason || 'ลาพักงาน'));
+      } else {
+        var vLine = buildVehicleLine_(escapeTgText_(item.resourceId), escapeTgText_(item.assignedDriver));
+        out.push(vLine || ('🚐 ' + escapeTgText_(item.resourceId || '-')));
+        out.push('📝 ' + escapeTgText_(item.reason || 'ส่งซ่อมบำรุง'));
+      }
+      return out;
+    }
+
     function renderDailyItemLines_(r, itemNo) {
       var out = [];
       var timeLines = buildTimeRangeLines_(r);
@@ -2036,7 +2226,9 @@ function getIntegratedDailyReport(targetDate, opts) {
         { key: 'approved', label: 'รายการอนุมัติ', emoji: '✅', rows: groups.approved },
         { key: 'driver_special_approved', label: 'รายการพิเศษ', emoji: '⚡', rows: groups.driver_special_approved },
         { key: 'rejected', label: 'รายการไม่อนุมัติ', emoji: '❌', rows: groups.rejected },
-        { key: 'cancelled', label: 'รายการยกเลิก', emoji: '🚫', rows: groups.cancelled }
+        { key: 'cancelled', label: 'รายการยกเลิก', emoji: '🚫', rows: groups.cancelled },
+        { key: 'driver_leave', label: 'รายการคนขับลา', emoji: '🙋‍♂️', rows: groups.driver_leave, isAvailability: true },
+        { key: 'vehicle_repair', label: 'รายการนำรถไปซ่อม', emoji: '🛠️', rows: groups.vehicle_repair, isAvailability: true }
       ];
 
       var pageBlocks = [];
@@ -2045,16 +2237,18 @@ function getIntegratedDailyReport(targetDate, opts) {
 
       statusBlocks.forEach(function(block) {
         if (!block.rows || block.rows.length === 0) return;
-        var sorted = block.rows.slice().sort(function(a, b) {
-          var da = (typeof parseDateToISO_ === 'function') ? parseDateToISO_(a[idx.startD]) : '';
-          var db = (typeof parseDateToISO_ === 'function') ? parseDateToISO_(b[idx.startD]) : '';
-          var ta = (typeof parseTimeSafe_ === 'function') ? parseTimeSafe_(a[idx.startT]) : cleanText_(a[idx.startT], '');
-          var tb = (typeof parseTimeSafe_ === 'function') ? parseTimeSafe_(b[idx.startT]) : cleanText_(b[idx.startT], '');
-          var ka = (da || '9999-12-31') + ' ' + (ta || '99:99');
-          var kb = (db || '9999-12-31') + ' ' + (tb || '99:99');
-          if (ka !== kb) return ka < kb ? -1 : 1;
-          return compareBookingId_(a, b);
-        });
+        var sorted = block.isAvailability
+          ? block.rows.slice()
+          : block.rows.slice().sort(function(a, b) {
+              var da = (typeof parseDateToISO_ === 'function') ? parseDateToISO_(a[idx.startD]) : '';
+              var db = (typeof parseDateToISO_ === 'function') ? parseDateToISO_(b[idx.startD]) : '';
+              var ta = (typeof parseTimeSafe_ === 'function') ? parseTimeSafe_(a[idx.startT]) : cleanText_(a[idx.startT], '');
+              var tb = (typeof parseTimeSafe_ === 'function') ? parseTimeSafe_(b[idx.startT]) : cleanText_(b[idx.startT], '');
+              var ka = (da || '9999-12-31') + ' ' + (ta || '99:99');
+              var kb = (db || '9999-12-31') + ' ' + (tb || '99:99');
+              if (ka !== kb) return ka < kb ? -1 : 1;
+              return compareBookingId_(a, b);
+            });
 
         for (var i = 0; i < sorted.length; i += DAILY_REPORT_ITEMS_PER_PAGE) {
           var chunk = sorted.slice(i, i + DAILY_REPORT_ITEMS_PER_PAGE);
@@ -2069,7 +2263,8 @@ function getIntegratedDailyReport(targetDate, opts) {
             emoji: block.emoji,
             total: sorted.length,
             startIndex: i,
-            rows: chunk
+            rows: chunk,
+            isAvailability: block.isAvailability === true
           });
           currentCount += chunk.length;
         }
@@ -2090,7 +2285,10 @@ function getIntegratedDailyReport(targetDate, opts) {
               out.push('────────────────');
               out.push('');
             }
-            Array.prototype.push.apply(out, renderDailyItemLines_(r, block.startIndex + i + 1));
+            var itemLines = block.isAvailability
+              ? renderAvailabilityItemLines_(r, block.startIndex + i + 1)
+              : renderDailyItemLines_(r, block.startIndex + i + 1);
+            Array.prototype.push.apply(out, itemLines);
           });
         });
         out.push('');
