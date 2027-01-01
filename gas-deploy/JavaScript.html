@@ -9756,6 +9756,10 @@ window.applyBookingFilter = function() {
 
 // 4. Clear Filter (กดปุ่มล้างค่า)
 window.clearBookingFilter = function() {
+  // ลบ deep link #date= ออกจาก URL ไม่ให้ reload แล้วกรองกลับมาอีก
+  if (/(?:^#|&)date=/.test(location.hash)) {
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+  }
   _setThaiDateInput('bf-start-date', null);
   _setThaiDateInput('bf-end-date', null);
 
@@ -9792,6 +9796,11 @@ window.applyDailyReportDeepLink = function() {
   }
   return true;
 };
+
+// ลิงก์วันอื่นที่ส่งมาขณะเว็บเปิดอยู่แล้ว (เช่น กดจาก Telegram อีกครั้ง) → กรองใหม่โดยไม่ต้องรีโหลด
+window.addEventListener('hashchange', function() {
+  if (typeof window.applyDailyReportDeepLink === 'function') window.applyDailyReportDeepLink();
+});
 
 // 5. Core Logic (Overlap Logic)
 window.filterBookingsByDateRange = function(bookingsArray) {
