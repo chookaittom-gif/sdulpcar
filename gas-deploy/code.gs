@@ -2290,6 +2290,13 @@ function getIntegratedDailyReport(targetDate, opts) {
       Logger.log('getIntegratedDailyReport Availability error: ' + (availErr && availErr.message ? availErr.message : availErr));
     }
 
+    // Seam สำหรับฟังก์ชันทดสอบเท่านั้น (previewDailyReportCompact / testSendDailyReportCompact):
+    // opts.mockCounts = จำนวนแถวจำลองรายหมวด — โคลนรูปแถวจากชีต ไม่เขียนอะไรลงชีต
+    // trigger 05:00 ไม่ส่ง opts และเว็บไม่มี action เรียกรายงาน → ไม่มีทางถูกใช้จากข้างนอก
+    if (opts.mockCounts && typeof opts.mockCounts === 'object') {
+      applyDailyReportMock_(groups, data, idx, opts.mockCounts);
+    }
+
     var activeCount =
       groups.pending.length +
       groups.approved.length +
@@ -3863,6 +3870,106 @@ function sendDailySummaryNotification(forceSend) {
     Logger.log("❌ ERROR sendDailySummaryNotification: " + e.message);
     Logger.log(e.stack);
   }
+}
+
+/* ====== ทดสอบรายงานรายวันโหมดย่อ (>10 รายการ) ======
+   ข้อมูลจริงมีไม่ถึง 11 รายการ/วัน → ฉีดแถวจำลอง (ไม่แตะชีต) เพื่อดูข้อความจริงที่ส่งเข้ากลุ่ม
+   - previewDailyReportCompact()   → log ข้อความอย่างเดียว ไม่ส่ง
+   - testSendDailyReportCompact()  → ส่งจริงเข้ากลุ่มเดียวกับรายงาน 05:00 (มีบรรทัด 🧪 นำหน้า ลบเองได้) */
+var DAILY_REPORT_TEST_MOCK_COUNTS = { pending: 2, approved: 7, driver_special_approved: 1, driver_leave: 2, vehicle_repair: 1 }; // 13 รายการ
+var DAILY_REPORT_TEST_BANNER = '🧪 ทดสอบระบบ (ข้อมูลจำลอง) — ลบข้อความนี้ได้';
+
+// แทนที่รายการ 5 หมวดที่ต้องดำเนินการด้วยแถวจำลอง โคลนรูปแถวจาก data[1] เพื่อให้ idx ใช้ตรงกับ renderer จริง
+function applyDailyReportMock_(groups, data, idx, counts) {
+  var pad2 = function(v) { return ('0' + v).slice(-2); };
+  var hhmm = function(mins) { return pad2(Math.floor(mins / 60) % 24) + ':' + pad2(mins % 60); };
+  var seq = 0;
+  var mkRow = function() {
+    seq++;
+    var r = (Array.isArray(data) && data.length > 1 && Array.isArray(data[1])) ? data[1].slice() : [];
+    var set = function(key, val) { if (idx && idx[key] > -1) r[idx[key]] = val; };
+    set('bookingId', 'TEST-' + pad2(seq));
+    set('name', 'รายการทดสอบ ' + pad2(seq));
+    set('place', 'สถานที่ทดสอบ');
+    set('vehicle', '');
+    set('driver', '');
+    set('tripType', '');
+    set('note', '');
+    set('reason', '');
+    var start = 7 * 60 + (seq - 1) * 30;
+    set('startT', hhmm(start));
+    set('endT', hhmm(start + 60));
+    if (idx && idx.startD > -1 && idx.endD > -1) r[idx.endD] = r[idx.startD]; // ทริปวันเดียว
+    return r;
+  };
+  ['pending', 'approved', 'driver_special_approved'].forEach(function(key) {
+    var n = Math.max(0, Number(counts[key]) || 0);
+    groups[key] = [];
+    for (var i = 0; i < n; i++) groups[key].push(mkRow());
+  });
+  var dayISO = (typeof Utilities !== 'undefined' && Utilities.formatDate)
+    ? Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd')
+    : '';
+  var mkAvail = function(kind, i) {
+    var start = 8 * 60 + (i - 1) * 90;
+    return {
+      kind: kind,
+      resourceId: (kind === 'driver_leave' ? 'พนักงานทดสอบ ' : 'รถทดสอบ ') + pad2(i),
+      assignedDriver: '',
+      startDateRaw: '',
+      endDateRaw: '',
+      startISO: dayISO,
+      endISO: dayISO,
+      startTime: hhmm(start),
+      endTime: hhmm(start + 120),
+      isAllDay: false,
+      reason: 'ทดสอบระบบ',
+      tripPhase: '',
+      subTrips: []
+    };
+  };
+  ['driver_leave', 'vehicle_repair'].forEach(function(key) {
+    var n = Math.max(0, Number(counts[key]) || 0);
+    groups[key] = [];
+    for (var i = 1; i <= n; i++) groups[key].push(mkAvail(key, i));
+  });
+  return groups;
+}
+
+function buildDailyReportTestPages_() {
+  var pages = getIntegratedDailyReport(new Date(), { asPages: true, mockCounts: DAILY_REPORT_TEST_MOCK_COUNTS });
+  if (!Array.isArray(pages)) pages = [pages];
+  if (pages.length) pages[0] = DAILY_REPORT_TEST_BANNER + '\n\n' + pages[0];
+  return pages;
+}
+
+// ดูข้อความอย่างเดียว ไม่ส่ง (ดูได้ที่ Executions → log)
+function previewDailyReportCompact() {
+  var pages = buildDailyReportTestPages_();
+  var markup = buildDailyReportButton_(Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd'));
+  var lengths = pages.map(function(p) { return String(p).length; });
+  pages.forEach(function(p, i) { Logger.log('===== TEST PAGE ' + (i + 1) + '/' + pages.length + ' (' + lengths[i] + ' chars) =====\n' + p); });
+  Logger.log('ReplyMarkup: ' + (markup || 'none'));
+  return { pages: pages.length, lengths: lengths, replyMarkup: markup, text: pages.join('\n\n') };
+}
+
+// ส่งจริงเข้ากลุ่มเดียวกับรายงาน 05:00 — ใช้ postTelegram ตรง ๆ ข้าม dedupe/lock จะไม่ยึดกุญแจของวันนี้
+function testSendDailyReportCompact() {
+  var pages = buildDailyReportTestPages_();
+  var markup = buildDailyReportButton_(Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd'));
+  var results = [];
+  pages.forEach(function(p, i) {
+    var text = String(p || '');
+    if (!text.trim()) return;
+    if (text.length > 4096) {
+      results.push({ page: i + 1, ok: false, error: 'Telegram page exceeds 4096 chars', length: text.length });
+      return;
+    }
+    var res = postTelegram(text, { parse_mode: 'HTML', disable_preview: true, reply_markup: markup });
+    results.push({ page: i + 1, ok: !!(res && res.ok), length: text.length, code: res && res.code, error: res && res.error });
+  });
+  Logger.log('🧪 TEST SEND RESULT: ' + JSON.stringify(results));
+  return results;
 }
 
 /* ====== TRIGGERS: create/list/check (05:00 daily) ====== */
