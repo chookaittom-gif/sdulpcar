@@ -9801,6 +9801,26 @@ window.addEventListener('hashchange', function() {
   if (typeof window.applyDailyReportDeepLink === 'function') window.applyDailyReportDeepLink();
 });
 
+// วันที่ ISO ใช้ได้: รูป yyyy-MM-dd เป็นวันจริง ปี ค.ศ. 1900-2100 (กันปี พ.ศ. ที่พิมพ์ลงช่อง เช่น 2569)
+function _isValidIsoDate_(iso) {
+  const s = String(iso || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const y = Number(s.slice(0, 4));
+  if (y < 1900 || y > 2100) return false;
+  const d = new Date(s + 'T00:00:00');
+  return !isNaN(d.getTime()) && _getISO(d) === s;
+}
+
+// ช่วงวันของการจองที่ใช้จับคู่วัน: วันเริ่มต้นไม่ valid → null (ไม่แสดงในรายการตามวัน)
+// วันสิ้นสุดไม่ valid หรือก่อนวันเริ่มต้น (พิมพ์ผิด) → ถือเป็นงานวันเดียวตามวันเริ่มต้น กันทริปยาวหลายร้อยปีโผล่ทุกวัน
+window.resolveBookingDateRange = function(b) {
+  const start = String((b && b.startDate) || '').trim();
+  if (!_isValidIsoDate_(start)) return null;
+  const rawEnd = String((b && b.endDate) || start).trim();
+  const end = (_isValidIsoDate_(rawEnd) && rawEnd >= start) ? rawEnd : start;
+  return { start: start, end: end };
+};
+
 // 5. Core Logic (Overlap Logic)
 window.filterBookingsByDateRange = function(bookingsArray) {
   if (!window.currentDateFilter) return bookingsArray; 
@@ -9810,15 +9830,14 @@ window.filterBookingsByDateRange = function(bookingsArray) {
 
   return bookingsArray.filter(b => {
     try {
-      const bDateStart = b.startDate; 
-      if(!bDateStart) return false; 
+      const range = window.resolveBookingDateRange(b);
+      if (!range) return false;
 
       const bTimeStart = b.startTime || '00:00';
-      const bDateEnd = b.endDate || bDateStart;
       const bTimeEnd = b.endTime || '23:59';
 
-      const bStartMs = new Date(`${bDateStart}T${bTimeStart}:00`).getTime();
-      const bEndMs = new Date(`${bDateEnd}T${bTimeEnd}:00`).getTime();
+      const bStartMs = new Date(`${range.start}T${bTimeStart}:00`).getTime();
+      const bEndMs = new Date(`${range.end}T${bTimeEnd}:00`).getTime();
 
       return (bStartMs <= fEnd) && (bEndMs >= fStart);
     } catch (e) {
@@ -13372,9 +13391,8 @@ window.loadBookingsView = function() {
         const allowedDaily = ['approved', 'pending', 'driver_block', 'vehicle_block'];
         if (allowedDaily.indexOf(s) === -1) return false;
 
-        const start = String(b.startDate || '').trim();
-        const end = String(b.endDate || start).trim();
-        return !!start && todayISO >= start && todayISO <= end;
+        const range = typeof window.resolveBookingDateRange === 'function' ? window.resolveBookingDateRange(b) : null;
+        return !!range && todayISO >= range.start && todayISO <= range.end;
       });
 
       if (typeof renderBookingsTable === 'function') {

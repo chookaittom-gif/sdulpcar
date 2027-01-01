@@ -82,6 +82,18 @@ function _sheetApiNormalizeRows_(rawValues, numRows, numCols) {
   });
 }
 
+// โปรเจกต์นี้ไม่ได้เปิด Advanced Sheets Service (appsscript.json ไม่มี enabledAdvancedServices) → ทุก call ของ Sheets.* โยน
+// "Sheets is not defined" แล้วใช้ SpreadsheetApp ตาม fallback อยู่แล้ว: ถือเป็นเส้นทางปกติ ไม่ต้อง log
+// log เฉพาะกรณี service เปิดอยู่แล้ว API โยนจริง เพื่อให้ error จริงไม่ถูกกลบ
+function _sheetApiAvailable_() {
+  return typeof Sheets !== 'undefined' && !!Sheets && !!Sheets.Spreadsheets;
+}
+
+function _sheetApiLogFallback_(message, err) {
+  if (!_sheetApiAvailable_()) return;
+  Logger.log(message + ': ' + (err && err.message ? err.message : err));
+}
+
 function _sheetApiGetValues_(sheet, row, col, numRows, numCols, fallbackLabel) {
   var spreadsheetId = sheet.getParent().getId();
   var rangeA1 = _sheetRangeA1_(sheet, row, col, numRows, numCols);
@@ -93,7 +105,7 @@ function _sheetApiGetValues_(sheet, row, col, numRows, numCols, fallbackLabel) {
     });
     return _sheetApiNormalizeRows_(resp && resp.values, numRows, numCols);
   } catch (sheetApiErr) {
-    Logger.log((fallbackLabel || 'sheetApi get') + ' fallback to getValues: ' + (sheetApiErr && sheetApiErr.message ? sheetApiErr.message : sheetApiErr));
+    _sheetApiLogFallback_((fallbackLabel || 'sheetApi get') + ' fallback to getValues', sheetApiErr);
     return sheet.getRange(row, col, numRows, numCols).getValues();
   }
 }
@@ -112,7 +124,7 @@ function _sheetApiUpdateValues_(sheet, row, col, values, options) {
       { valueInputOption: valueInputOption }
     );
   } catch (sheetApiErr) {
-    Logger.log(((options && options.label) || 'sheetApi update') + ' fallback to setValues: ' + (sheetApiErr && sheetApiErr.message ? sheetApiErr.message : sheetApiErr));
+    _sheetApiLogFallback_(((options && options.label) || 'sheetApi update') + ' fallback to setValues', sheetApiErr);
     sheet.getRange(row, col, rows.length, rows[0].length).setValues(rows);
   }
 }
@@ -136,7 +148,7 @@ function _sheetApiAppendRow_(sheet, rowValues, options) {
     var match = String(updatedRange).match(/![A-Z]+(\d+):/);
     return match ? parseInt(match[1], 10) : sheet.getLastRow();
   } catch (sheetApiErr) {
-    Logger.log(((options && options.label) || 'sheetApi append') + ' fallback to appendRow: ' + (sheetApiErr && sheetApiErr.message ? sheetApiErr.message : sheetApiErr));
+    _sheetApiLogFallback_(((options && options.label) || 'sheetApi append') + ' fallback to appendRow', sheetApiErr);
     sheet.appendRow(rowValues);
     return sheet.getLastRow();
   }
@@ -147,7 +159,7 @@ function _sheetApiBatchUpdate_(spreadsheetId, requests, fallbackFn, label) {
   try {
     Sheets.Spreadsheets.batchUpdate({ requests: requests }, spreadsheetId);
   } catch (sheetApiErr) {
-    Logger.log((label || 'sheetApi batchUpdate') + ' fallback: ' + (sheetApiErr && sheetApiErr.message ? sheetApiErr.message : sheetApiErr));
+    _sheetApiLogFallback_((label || 'sheetApi batchUpdate') + ' fallback', sheetApiErr);
     if (typeof fallbackFn === 'function') fallbackFn();
   }
 }
@@ -490,7 +502,7 @@ function getMainData_(options) {
         return row.concat(Array(headers.length - row.length).fill(''));
       });
     } catch (sheetApiErr) {
-      Logger.log('getMainData_ full read fallback to getValues: ' + (sheetApiErr && sheetApiErr.message ? sheetApiErr.message : sheetApiErr));
+      _sheetApiLogFallback_('getMainData_ full read fallback to getValues', sheetApiErr);
       headers = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(h => String(h || '').trim());
       const numRows = Math.max(0, lastRow - 1);
       if (numRows > 0) {
@@ -598,7 +610,7 @@ function getMainData_(options) {
             });
             avData = (availResp && availResp.values) ? availResp.values : [];
           } catch (sheetApiErr) {
-            Logger.log('getMainData_ Availability read fallback to getValues: ' + (sheetApiErr && sheetApiErr.message ? sheetApiErr.message : sheetApiErr));
+            _sheetApiLogFallback_('getMainData_ Availability read fallback to getValues', sheetApiErr);
             avData = shAvail.getRange(1, 1, availLastRow, availLastCol).getValues();
           }
 
@@ -2083,9 +2095,16 @@ function getIntegratedDailyReport(targetDate, opts) {
         var r = data[i];
         var sIso = (typeof parseDateToISO_ === 'function') ? parseDateToISO_(r[idx.startD]) : '';
         var eIso = (typeof parseDateToISO_ === 'function') ? parseDateToISO_(r[idx.endD]) : (sIso || '');
-        var finalEndIso = eIso || sIso;
 
-        if (!sIso || reportDateISO < sIso || reportDateISO > finalEndIso) continue;
+        // วันที่พิมพ์ผิด (เช่นปี พ.ศ. 2569 ในช่องวันสิ้นสุด) ทำให้ช่วงครอบคลุมหลายร้อยปีแล้วโผล่ในรายงานทุกวัน:
+        // วันเริ่มต้นไม่ valid → ข้าม; วันสิ้นสุดไม่ valid หรือก่อนวันเริ่มต้น → ถือเป็นงานวันเดียวตามวันเริ่มต้น
+        var hasDateValidator_ = (typeof isValidDateISO === 'function');
+        var sValid = !!sIso && (hasDateValidator_ ? isValidDateISO(sIso) : true);
+        if (!sValid) continue;
+        var eValid = !!eIso && (hasDateValidator_ ? isValidDateISO(eIso) : true) && eIso >= sIso;
+        var finalEndIso = eValid ? eIso : sIso;
+
+        if (reportDateISO < sIso || reportDateISO > finalEndIso) continue;
 
         var rawStatusText = String(r[idx.status] || '').toLowerCase().trim();
         if (CLOSED_STATUS_RE.test(rawStatusText)) continue;
