@@ -8462,6 +8462,9 @@ function saveInsuranceRecord(form) {
     if (!dateValidation.ok) return { ok: false, message: dateValidation.error };
 
     const driverName = normalizeDriverNameInput(form.driver);
+    if (!driverName) {
+      return { ok: false, message: 'กรุณาเลือกพนักงานขับรถ (ผู้บันทึก)' };
+    }
     
     // รวม Driver เข้าไปใน Remark (เพราะชีตนี้ไม่มีคอลัมน์ Driver แยก)
     let finalRemark = form.note || form.remark || '';
@@ -8582,6 +8585,10 @@ function listMaintenanceRecords() {
 function saveMaintenanceRecord(form, fileData) {
   try {
     form = form || {};
+    const driverName = normalizeDriverNameInput(form.driver);
+    if (!driverName) {
+      return { ok: false, message: 'กรุณาเลือกพนักงานขับรถ (ผู้บันทึก)' };
+    }
     const ss = SpreadsheetApp.getActive();
     const sh = ss.getSheetByName('Maintenance');
 
@@ -8600,7 +8607,6 @@ function saveMaintenanceRecord(form, fileData) {
 
     // รวม Driver เข้าไปใน Remark (เพราะชีตนี้ไม่มีคอลัมน์ Driver แยก)
     let finalRemark = form.remark || '';
-    const driverName = normalizeDriverNameInput(form.driver);
     if (driverName) {
       finalRemark = (finalRemark ? finalRemark + ' ' : '') + '(ผู้บันทึก: ' + driverName + ')';
     }
@@ -8693,6 +8699,11 @@ function syncFuelHeaders_(sh) {
 }
 
 function apiSaveFuel(form) {
+  form = form || {};
+  const driverName = normalizeDriverNameInput(form.driver);
+  if (!driverName) {
+    return { ok: false, error: 'กรุณาเลือกพนักงานขับรถ (ผู้บันทึก)' };
+  }
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(10000);
@@ -8735,7 +8746,7 @@ function apiSaveFuel(form) {
     setV('Plate', form.plate);
     setV('JobType', form.workType);
     setV('ProjectName', form.project);
-    setV('Driver', form.driver);
+    setV('Driver', driverName);
     setV('StartFuelLevel', form.fuelPercentStart);
     setV('EndFuelLevel', form.fuelPercentEnd);
     setV('Liters', liters > 0 ? liters : '');

@@ -1546,6 +1546,12 @@ window.toggleVehicleStatus = function(btn, plate, currentDisplayOff) {
     if (!payload.plate) throw new Error('กรุณาเลือกรถ');
     if (!payload.workType) throw new Error('กรุณาระบุประเภทงาน');
     if (!payload.project) throw new Error('กรุณาระบุงาน/โครงการ');
+    payload.driver = String(payload.driver || '').trim();
+    if (!payload.driver) {
+      const driverEl = document.getElementById('fuel-driver-select');
+      if (driverEl) driverEl.focus();
+      throw new Error('กรุณาเลือกพนักงานขับรถ (ผู้บันทึก)');
+    }
 
     // จัดการไฟล์ (แก้ไขชื่อ Property ตัวท้ายเป็น mimeType ให้ตรงกับ API ฝั่ง Server รับ)
     if (fileData) {
@@ -1823,6 +1829,12 @@ async function handleInsuranceSubmit(e) {
         const formData = new FormData(form);
         const formObj = {};
         formData.forEach((value, key) => { formObj[key] = value; });
+        formObj.driver = String(formObj.driver || '').trim();
+        if (!formObj.driver) {
+            const driverEl = document.getElementById('insurance-driver-select');
+            if (driverEl) driverEl.focus();
+            throw new Error('กรุณาเลือกพนักงานขับรถ (ผู้บันทึก)');
+        }
 
         const dateValidation = validateClientDateRange(formObj.startDate, formObj.endDate);
         if (!dateValidation.ok) throw new Error(dateValidation.error);
@@ -1888,6 +1900,12 @@ async function handleMaintenanceSubmit(e) {
                 formObj[key] = value;
             }
         });
+        formObj.driver = String(formObj.driver || '').trim();
+        if (!formObj.driver) {
+            const driverEl = document.getElementById('maintenance-driver-select');
+            if (driverEl) driverEl.focus();
+            throw new Error('กรุณาเลือกพนักงานขับรถ (ผู้บันทึก)');
+        }
 
         const fileInput = form.querySelector('input[type="file"]');
         let fileObj = null;
