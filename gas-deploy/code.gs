@@ -1344,6 +1344,9 @@ function postTelegram(text, opts) {
     parse_mode: (opts && opts.parse_mode) ? String(opts.parse_mode) : 'HTML',
     disable_web_page_preview: !!(opts && (opts.disable_preview || opts.disable_web_page_preview))
   };
+  if (opts && opts.reply_markup) {
+    payload.reply_markup = (typeof opts.reply_markup === 'string') ? opts.reply_markup : JSON.stringify(opts.reply_markup);
+  }
 
   try {
     var res = UrlFetchApp.fetch(url, {
@@ -1409,7 +1412,8 @@ function sendTelegramOnce(text, options) {
 
     var res = sender(text, {
       parse_mode: parseMode,
-      disable_preview: disablePreview
+      disable_preview: disablePreview,
+      reply_markup: options.reply_markup || options.replyMarkup || null
     });
 
     var ok = !!(res && res.ok);
@@ -1812,6 +1816,8 @@ function getIntegratedDailyReport(targetDate, opts) {
     var reportDateISO = Utilities.formatDate(d, tz, 'yyyy-MM-dd');
     var reportTime = Utilities.formatDate(new Date(), tz, 'HH:mm');
     var DAILY_REPORT_ITEMS_PER_PAGE = 10;
+    var DAILY_REPORT_INLINE_MAX_ITEMS = 10; // รายการรวมเกินเพดาน → โหมดย่อ (หมวดละไม่กี่รายการแรก + ปุ่มลิงก์เปิดเว็บ)
+    var DAILY_REPORT_COMPACT_PER_SECTION = 3;
 
     var TH_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
     var dateHeader = Utilities.formatDate(d, tz, 'dd') + ' ' + TH_MONTHS[Number(Utilities.formatDate(d, tz, 'M')) - 1] + ' ' + (Number(Utilities.formatDate(d, tz, 'yyyy')) + 543);
@@ -2435,6 +2441,12 @@ function getIntegratedDailyReport(targetDate, opts) {
         { key: 'vehicle_repair', label: 'รายการนำรถไปซ่อม', emoji: '🛠️', rows: groups.vehicle_repair, isAvailability: true }
       ];
 
+      // โหมดย่อ: รายการรวมเกินเพดาน → หมวดละไม่กี่รายการแรก ที่เหลือดูในเว็บ (ข้อความเดียวจบ ไม่แบ่งหน้า)
+      var totalListed = statusBlocks.reduce(function(n, block) {
+        return n + ((block.rows && block.rows.length) ? block.rows.length : 0);
+      }, 0);
+      var compact = totalListed > DAILY_REPORT_INLINE_MAX_ITEMS;
+
       var pageBlocks = [];
       var current = [];
       var currentCount = 0;
@@ -2453,6 +2465,21 @@ function getIntegratedDailyReport(targetDate, opts) {
               if (ka !== kb) return ka < kb ? -1 : 1;
               return compareBookingId_(a, b);
             });
+
+        if (compact) {
+          var shownRows = sorted.slice(0, DAILY_REPORT_COMPACT_PER_SECTION);
+          current.push({
+            key: block.key,
+            label: block.label,
+            emoji: block.emoji,
+            total: sorted.length,
+            startIndex: 0,
+            rows: shownRows,
+            hiddenCount: sorted.length - shownRows.length,
+            isAvailability: block.isAvailability === true
+          });
+          return;
+        }
 
         for (var i = 0; i < sorted.length; i += DAILY_REPORT_ITEMS_PER_PAGE) {
           var chunk = sorted.slice(i, i + DAILY_REPORT_ITEMS_PER_PAGE);
@@ -2494,6 +2521,10 @@ function getIntegratedDailyReport(targetDate, opts) {
               : renderDailyItemLines_(r, block.startIndex + i + 1);
             Array.prototype.push.apply(out, itemLines);
           });
+          if (block.hiddenCount > 0) {
+            out.push('');
+            out.push('…และอีก ' + block.hiddenCount + ' รายการ (ดูทั้งหมดในเว็บ)');
+          }
         });
         out.push('');
         out.push('🤖 รายงานอัตโนมัติ ' + reportTime + ' น.');
@@ -3751,6 +3782,24 @@ function dailySummaryAt5am() {
   sendDailySummaryNotification(false); // false = ห้ามส่งซ้ำเด็ดขาด
 }
 
+/* ====== ปุ่มลิงก์เปิดเว็บ สำหรับรายงาน 05:00 (deep link #date=YYYY-MM-DD) ====== */
+var DAILY_REPORT_WEB_URL = 'https://sdulpcar.vercel.app/';
+
+function getDailyReportWebUrl_() {
+  var override = '';
+  try { override = String(PropertiesService.getScriptProperties().getProperty('WEB_APP_URL') || '').trim(); } catch (e) {}
+  return (override || DAILY_REPORT_WEB_URL).replace(/\/+$/, '') + '/';
+}
+
+// คืน JSON inline_keyboard หรือ null ถ้า URL ใช้ไม่ได้ (กัน Telegram ตอบ 400 แล้วทั้งข้อความหาย)
+function buildDailyReportButton_(dateISO) {
+  var url = getDailyReportWebUrl_() + '#date=' + String(dateISO || '');
+  if (!/^https?:\/\/\S+$/i.test(url) || url.length > 256) return null;
+  return JSON.stringify({
+    inline_keyboard: [[{ text: '📋 เปิดรายการจองทั้งหมดในเว็บ', url: url }]]
+  });
+}
+
 /* 🍓 [BERRY FIXED] แกนหลักในการส่ง Report (รองรับระบบกันส่งซ้ำ) */
 function sendDailySummaryNotification(forceSend) {
   try {
@@ -3779,6 +3828,10 @@ function sendDailySummaryNotification(forceSend) {
     var dedupeKey = 'DAILY_REPORT_' + Utilities.formatDate(now, tz, 'yyyyMMdd');
     Logger.log("DedupeKey: " + dedupeKey);
 
+    // ปุ่มลิงก์เปิดเว็บ → ตารางรายการของวันที่รายงาน
+    var replyMarkup = buildDailyReportButton_(Utilities.formatDate(now, tz, 'yyyy-MM-dd'));
+    Logger.log("ReplyMarkup: " + (replyMarkup || 'none'));
+
     // ส่งเข้า Telegram พร้อมระบบป้องกันการเบิ้ล
     var results = [];
     for (var p = 0; p < reportPages.length; p++) {
@@ -3797,6 +3850,7 @@ function sendDailySummaryNotification(forceSend) {
         parse_mode: 'HTML',
         disable_preview: true,
         dedupeKey: pageKey,
+        reply_markup: replyMarkup,
         force: forceSend === true // 🍓 ถ้าไม่ได้สั่ง force = true จะไม่ยอมส่งซ้ำค่ะ
       });
       results.push(res);

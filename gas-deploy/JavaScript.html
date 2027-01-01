@@ -562,7 +562,7 @@ function updateCounters() {
         setText_('pending-count', totalPending);
         setText_('approved-count', totalApproved);
         setText_('rejected-count', counts.rejected);
-        setText_('cancelled-count', counts.cancelled);
+        setText_('canceled-count', counts.cancelled);
         setText_('blocks-count', counts.blocks);
         setText_('total-bookings-badge', totalPending + totalApproved + counts.rejected + counts.cancelled + counts.other);
     }
@@ -9562,6 +9562,7 @@ function initializeApp(options) {
       try { if (typeof updateHeaderUI === 'function') updateHeaderUI(currentUser); } catch (e) {}
       try { if (typeof initUiComponents === 'function') initUiComponents(); } catch (e) { console.warn('initUiComponents warning:', e); }
       try { if (typeof openInitialTab === 'function') openInitialTab(); } catch (e) {}
+      try { if (typeof window.applyDailyReportDeepLink === 'function') window.applyDailyReportDeepLink(); } catch (e) {}
       performance.mark('ui-wiring-end');
       performance.measure('UI wiring', 'ui-wiring-start', 'ui-wiring-end');
 
@@ -9768,6 +9769,28 @@ window.clearBookingFilter = function() {
   window.bookingsCurrentPage = 1; 
 
   if (typeof loadBookingsView === 'function') loadBookingsView();
+};
+
+// 4.1 Deep Link จากรายงาน Telegram (#date=YYYY-MM-DD) → เปิดแท็บรายการจอง + กรองวันนั้นทั้งวัน
+window.applyDailyReportDeepLink = function() {
+  const match = /(?:^#|&)date=(\d{4}-\d{2}-\d{2})(?=&|$)/.exec(String(location.hash || ''));
+  if (!match) return false;
+
+  const day = new Date(match[1] + 'T00:00:00');
+  if (isNaN(day.getTime()) || _getISO(day) !== match[1]) return false; // ตัดวันที่ไม่มีจริง เช่น 02-31
+
+  _setThaiDateInput('bf-start-date', day);
+  _setThaiDateInput('bf-end-date', day);
+  if(document.getElementById('bf-start-time')) document.getElementById('bf-start-time').value = '00:00';
+  if(document.getElementById('bf-end-time')) document.getElementById('bf-end-time').value = '23:59';
+
+  window.applyBookingFilter();
+  if (typeof showTab === 'function') showTab('bookings');
+
+  if (window.currentDateFilter && typeof showToast === 'function') {
+    showToast('เปิดจากรายงาน Telegram · แสดงรายการ ' + window.currentDateFilter.label, 'info');
+  }
+  return true;
 };
 
 // 5. Core Logic (Overlap Logic)
