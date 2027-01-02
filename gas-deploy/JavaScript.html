@@ -9794,12 +9794,25 @@ window.clearBookingFilter = function() {
 };
 
 // 4.1 Deep Link จากรายงาน Telegram (#date=YYYY-MM-DD) → เปิดแท็บรายการจอง + กรองวันนั้นทั้งวัน
+//     ถ้ามี &view=calendar ต่อท้าย → เปิดแท็บปฏิทินเดือนของวันนั้นแทน
+//     (ปุ่ม "คนขับลา/รถซ่อม" ของรายงาน: รายการเหล่านี้โชว์เป็น event ในปฏิทิน ไม่ได้อยู่ในลิสต์จอง)
 window.applyDailyReportDeepLink = function() {
   const match = /(?:^#|&)date=(\d{4}-\d{2}-\d{2})(?=&|$)/.exec(String(location.hash || ''));
   if (!match) return false;
 
   const day = new Date(match[1] + 'T00:00:00');
   if (isNaN(day.getTime()) || _getISO(day) !== match[1]) return false; // ตัดวันที่ไม่มีจริง เช่น 02-31
+
+  if (/(?:^#|&)view=calendar(?=&|$)/.test(String(location.hash || ''))) {
+    if (!window.calendarState) window.calendarState = {};
+    window.calendarState.currentYear = day.getFullYear();
+    window.calendarState.currentMonth = day.getMonth() + 1; // เก็บแบบ 1-12
+    if (typeof showTab === 'function') showTab('calendar');
+    // ตอน init ปล่อยให้ลูปหลักการเริ่มต้นวาดเอง (ใช้ calendarState ที่เพิ่งตั้ง) ส่วนกรณีเปลี่ยน hash ตอนเปิดอยู่ วาดเลย
+    if (window.isAppInitialized && typeof renderCalendar === 'function') renderCalendar(day.getFullYear(), day.getMonth() + 1);
+    if (typeof showToast === 'function') showToast('เปิดจากรายงาน Telegram · ปฏิทินวันที่ ' + match[1], 'info');
+    return true;
+  }
 
   _setThaiDateInput('bf-start-date', day);
   _setThaiDateInput('bf-end-date', day);

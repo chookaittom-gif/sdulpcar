@@ -2327,6 +2327,16 @@ function getIntegratedDailyReport(targetDate, opts) {
       groups.rejected.length +
       groups.cancelled.length;
 
+
+    // สรุปจำนวนให้ผู้เรียกเลือกปุ่มลิงก์เปิดเว็บ (ส่ง opts.meta = {} มา → ได้ opts.meta.counts)
+    if (opts.meta && typeof opts.meta === 'object') {
+      opts.meta.counts = {
+        bookings: groups.pending.length + groups.approved.length + groups.driver_special_approved.length,
+        driver_leave: groups.driver_leave.length,
+        vehicle_repair: groups.vehicle_repair.length
+      };
+    }
+
     if (activeCount === 0) {
       if (opts.skipIfNoActive) return returnDailyPages_([]);
       return returnDailyPages_([buildNoJobMessage_(groups)]);
@@ -3817,13 +3827,25 @@ function getDailyReportWebUrl_() {
   return (override || DAILY_REPORT_WEB_URL).replace(/\/+$/, '') + '/';
 }
 
-// คืน JSON inline_keyboard หรือ null ถ้า URL ใช้ไม่ได้ (กัน Telegram ตอบ 400 แล้วทั้งข้อความหาย)
-function buildDailyReportButton_(dateISO) {
-  var url = getDailyReportWebUrl_() + '#date=' + String(dateISO || '');
-  if (!/^https?:\/\/\S+$/i.test(url) || url.length > 256) return null;
-  return JSON.stringify({
-    inline_keyboard: [[{ text: '📋 เปิดรายการจองทั้งหมดในเว็บ', url: url }]]
-  });
+// counts (ไม่บังคับ) = { bookings, driver_leave, vehicle_repair } จาก opts.meta.counts ของ getIntegratedDailyReport:
+//   - ปุ่มลิสต์จอง แสดงเฉพาะวันที่มีการจอง (วันที่ไม่มี = ลิสต์ว่าง ไม่ควรพาไป)
+//   - ปุ่มปฏิทิน แสดงเฉพาะวันที่มีคนขับลา/รถซ่อม (แสดงเป็น event ในปฏิทิน ไม่ได้อยู่ในลิสต์จอง)
+// ไม่ส่ง counts = ปุ่มลิสต์จองอย่างเดียวเหมือนเดิม
+function buildDailyReportButton_(dateISO, counts) {
+  var base = getDailyReportWebUrl_() + '#date=' + String(dateISO || '');
+  var urlOk = function(url) { return /^https?:\/\/\S+$/i.test(url) && url.length <= 256; };
+  var c = (counts && typeof counts === 'object') ? counts : null;
+  var has = function(key) { return !!c && (Number(c[key]) || 0) > 0; };
+  var rows = [];
+  if (!c || has('bookings')) {
+    var listUrl = base;
+    if (urlOk(listUrl)) rows.push([{ text: '📋 เปิดรายการจองทั้งหมดในเว็บ', url: listUrl }]);
+  }
+  if (has('driver_leave') || has('vehicle_repair')) {
+    var calUrl = base + '&view=calendar';
+    if (urlOk(calUrl)) rows.push([{ text: '🗓 เปิดปฏิทินคนขับลา/รถซ่อม', url: calUrl }]);
+  }
+  return rows.length ? JSON.stringify({ inline_keyboard: rows }) : null;
 }
 
 /* 🍓 [BERRY FIXED] แกนหลักในการส่ง Report (รองรับระบบกันส่งซ้ำ) */
@@ -3835,7 +3857,8 @@ function sendDailySummaryNotification(forceSend) {
     Logger.log("===== DAILY REPORT TRIGGER START =====");
     Logger.log("Current Time: " + Utilities.formatDate(now, tz, "yyyy-MM-dd HH:mm:ss"));
 
-    var reportPages = getIntegratedDailyReport(now, { asPages: true, skipIfNoActive: forceSend !== true });
+    var meta = {};
+    var reportPages = getIntegratedDailyReport(now, { asPages: true, skipIfNoActive: forceSend !== true, meta: meta });
     if (!Array.isArray(reportPages)) reportPages = [reportPages];
     var msg = reportPages[0] || '';
 
@@ -3855,7 +3878,7 @@ function sendDailySummaryNotification(forceSend) {
     Logger.log("DedupeKey: " + dedupeKey);
 
     // ปุ่มลิงก์เปิดเว็บ → ตารางรายการของวันที่รายงาน
-    var replyMarkup = buildDailyReportButton_(Utilities.formatDate(now, tz, 'yyyy-MM-dd'));
+    var replyMarkup = buildDailyReportButton_(Utilities.formatDate(now, tz, 'yyyy-MM-dd'), meta.counts);
     Logger.log("ReplyMarkup: " + (replyMarkup || 'none'));
 
     // ส่งเข้า Telegram พร้อมระบบป้องกันการเบิ้ล
@@ -3962,20 +3985,27 @@ function buildDailyReportTestPages_() {
   return pages;
 }
 
+// จำนวนตามหมวดของแถวจำลอง ให้ปุ่มในฟังก์ชันทดสอบเหมือนที่ trigger 05:00 สร้างจริง
+function dailyReportTestCounts_() {
+  var m = DAILY_REPORT_TEST_MOCK_COUNTS;
+  return { bookings: m.pending + m.approved + m.driver_special_approved, driver_leave: m.driver_leave, vehicle_repair: m.vehicle_repair };
+}
+
 // ดูข้อความอย่างเดียว ไม่ส่ง (ดูได้ที่ Executions → log)
 function previewDailyReportCompact() {
   var pages = buildDailyReportTestPages_();
-  var markup = buildDailyReportButton_(Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd'));
+  var markup = buildDailyReportButton_(Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd'), dailyReportTestCounts_());
   var lengths = pages.map(function(p) { return String(p).length; });
   pages.forEach(function(p, i) { Logger.log('===== TEST PAGE ' + (i + 1) + '/' + pages.length + ' (' + lengths[i] + ' chars) =====\n' + p); });
   Logger.log('ReplyMarkup: ' + (markup || 'none'));
+  Logger.log('ReplyMarkup (วันที่มีแต่คนขับลา): ' + (buildDailyReportButton_(Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd'), { bookings: 0, driver_leave: 1, vehicle_repair: 0 }) || 'none'));
   return { pages: pages.length, lengths: lengths, replyMarkup: markup, text: pages.join('\n\n') };
 }
 
 // ส่งจริงเข้ากลุ่มเดียวกับรายงาน 05:00 — ใช้ postTelegram ตรง ๆ ข้าม dedupe/lock จะไม่ยึดกุญแจของวันนี้
 function testSendDailyReportCompact() {
   var pages = buildDailyReportTestPages_();
-  var markup = buildDailyReportButton_(Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd'));
+  var markup = buildDailyReportButton_(Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd'), dailyReportTestCounts_());
   var results = [];
   pages.forEach(function(p, i) {
     var text = String(p || '');
@@ -7000,12 +7030,13 @@ function getStatusKeySafe_(raw) {
 
   if (/ไม่อนุมัติ|reject|ปฏิเสธ|fail/.test(t)) return 'rejected';
   if (/ยกเลิก|cancel/.test(t)) return 'cancelled';
+  // "รออนุมัติ" มีคำว่า "อนุมัติ" ซ้อนอยู่ → ต้องเช็คก่อน ไม่งั้นถูกจับเป็น approved แล้วรายการรอหลุดไปหมวดอนุมัติ
+  if (/รออนุมัติ|pending/.test(t)) return 'pending';
   // รองรับสถานะงานที่ถูก "ปิด/เสร็จ" ให้ถือเป็นงานอนุมัติแล้ว
   if (/closed|completed|done|finish|ปิดงาน|ปิดแล้ว|เสร็จ|จบงาน/.test(t)) return 'approved';
   if (t === 'driver_special_approved' || /กรณีพิเศษ|เร่งด่วน/.test(t)) return 'driver_special_approved';
   if (t === 'driver_claimed' || /รับงาน/.test(t)) return 'pending';
   if (t === 'approved' || /อนุมัติ|อนมัติ|approved|ok|pass/.test(t)) return 'approved';
-  if (/รออนุมัติ|pending/.test(t)) return 'pending';
 
   return 'pending';
 }
