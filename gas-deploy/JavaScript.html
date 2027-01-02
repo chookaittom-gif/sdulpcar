@@ -9807,6 +9807,9 @@ window.applyDailyReportDeepLink = function() {
     if (!window.calendarState) window.calendarState = {};
     window.calendarState.currentYear = day.getFullYear();
     window.calendarState.currentMonth = day.getMonth() + 1; // เก็บแบบ 1-12
+    // ปุ่มเดือนถัดไป/ก่อนหน้า (changeMonth) อ่านตัวแปรชุดนี้ของ IIFE หลัก (เดือนแบบ 0-11) ต้องตั้งให้ตรงกันด้วย ไม่งั้นกดแล้วกระโดดผิดเดือน
+    currentYear = day.getFullYear();
+    currentMonth = day.getMonth();
     if (typeof showTab === 'function') showTab('calendar');
     // ตอน init ปล่อยให้ลูปหลักการเริ่มต้นวาดเอง (ใช้ calendarState ที่เพิ่งตั้ง) ส่วนกรณีเปลี่ยน hash ตอนเปิดอยู่ วาดเลย
     if (window.isAppInitialized && typeof renderCalendar === 'function') renderCalendar(day.getFullYear(), day.getMonth() + 1);

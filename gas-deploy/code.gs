@@ -7031,7 +7031,7 @@ function getStatusKeySafe_(raw) {
   if (/ไม่อนุมัติ|reject|ปฏิเสธ|fail/.test(t)) return 'rejected';
   if (/ยกเลิก|cancel/.test(t)) return 'cancelled';
   // "รออนุมัติ" มีคำว่า "อนุมัติ" ซ้อนอยู่ → ต้องเช็คก่อน ไม่งั้นถูกจับเป็น approved แล้วรายการรอหลุดไปหมวดอนุมัติ
-  if (/รออนุมัติ|pending/.test(t)) return 'pending';
+  if (/รออนุมัติ|รออนมัติ|pending/.test(t)) return 'pending'; // ทนการสะกด "อนมัติ" เหมือนบรรทัด approved ด้านล่าง
   // รองรับสถานะงานที่ถูก "ปิด/เสร็จ" ให้ถือเป็นงานอนุมัติแล้ว
   if (/closed|completed|done|finish|ปิดงาน|ปิดแล้ว|เสร็จ|จบงาน/.test(t)) return 'approved';
   if (t === 'driver_special_approved' || /กรณีพิเศษ|เร่งด่วน/.test(t)) return 'driver_special_approved';
